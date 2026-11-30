@@ -174,6 +174,15 @@ la abre, prueba la conexión, la guarda en el dispositivo y baja los datos. No i
   ventana y el Excel, celular y pantalla ancha). `close-test.html` y `dashboard-test.html` montan el Resumen con
   `closeSummary: false` (no abren la ventana del resumen al cerrar).
 
+## Voz en el iPhone con el dictado del teclado (v47)
+
+- En el iPhone y el iPad la respuesta se da con el **dictado del teclado** (el 🎤 del teclado de Apple) y «Enviar»: el reconocimiento de
+  voz de las páginas (`webkitSpeechRecognition`) no entrega lo dicho dentro de la app instalada en la pantalla de inicio (limitación de
+  WebKit) y suele fallar justo después de que la página habla. La app sigue haciendo las preguntas en voz alta y en pantalla; la ventana
+  va arriba para que el teclado no tape la pregunta, y el teclado queda abierto entre respuestas.
+- En Android y Chrome se sigue escuchando con el micrófono de la app; la escucha tiene un tope de 10 s (antes podía quedarse
+  «Escuchando…» para siempre) y si dos veces no oye nada pasa al dictado del teclado.
+
 ## Consumo de la Tarjeta Pichincha por voz (v46)
 
 - Solo en el iPhone y el iPad (en la laptop se anota a mano): botón «🎤 Consumo por voz · Tarjeta Pichincha» en Anotar, y «🎤 Por voz»

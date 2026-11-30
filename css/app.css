@@ -244,3 +244,9 @@ table.t td.r, table.t th.r { text-align: right; }
 .vz-opt { display: flex; align-items: center; gap: 8px; font-size: 14px; }
 .vz-help { margin: 0; }
 @media (prefers-reduced-motion: reduce) { .vz-mic.on { animation: none; } }
+/* v47: en el iPhone y el iPad se responde con el dictado del teclado: la ventana va arriba para que el teclado no tape la pregunta */
+.modal-back.vz-top { align-items: flex-start; }
+.modal-back.vz-top .modal { border-radius: 0 0 18px 18px; max-height: 100%; padding-top: var(--safe-t); transform: translateY(-16px); }
+.modal-back.vz-top.in .modal { transform: none; }
+.vz-kb { margin: -4px 0 0; color: var(--muted); }
+.vz-type .btn { flex: none; }

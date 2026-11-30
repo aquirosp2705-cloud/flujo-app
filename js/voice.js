@@ -366,6 +366,15 @@ export function createTcpDialog({ month, categories = [] }) {
 
 /* ================================================================== 2. voz del navegador */
 const LANG = 'es-MX';
+let LISTEN_MS = 10000;
+/** solo para pruebas: tope de espera de la escucha */
+export function setListenTimeout(ms) { LISTEN_MS = ms; }
+/** iPhone o iPad (el iPad moderno se presenta como Mac con pantalla táctil) */
+export function isIOS() {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  return /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+}
 function speechIO() {
   const SR = typeof window !== 'undefined' ? (window.SpeechRecognition || window.webkitSpeechRecognition || null) : null;
   const synth = typeof window !== 'undefined' && window.speechSynthesis ? window.speechSynthesis : null;
@@ -406,11 +415,13 @@ function speechIO() {
         };
         rec.onerror = (e) => { err = (e && e.error) || 'error'; };
         rec.onend = () => { const text = (finalText || interim).trim(); fin(text ? { text, alts } : { error: err || 'no-speech' }); };
-        const tm = setTimeout(() => { try { rec && rec.stop(); } catch (e) { /* */ } }, 15000);
+        // tope duro: hay navegadores (iPhone) que nunca entregan resultado ni avisan el final; no se queda «Escuchando…» para siempre
+        const tm = setTimeout(() => { try { rec && rec.abort(); } catch (e) { /* */ } const text = (finalText || interim).trim(); fin(text ? { text, alts } : { error: 'timeout' }); }, LISTEN_MS);
         try { rec.start(); } catch (e) { fin({ error: (e && e.name === 'NotAllowedError') ? 'not-allowed' : 'start' }); }
       });
     },
     stopListening() { try { if (rec) rec.stop(); } catch (e) { /* */ } },
+    stopSpeaking() { try { if (synth) synth.cancel(); } catch (e) { /* */ } },
     stopAll() { try { if (rec) rec.abort(); } catch (e) { /* */ } try { if (synth) synth.cancel(); } catch (e) { /* */ } },
   };
 }
@@ -431,6 +442,13 @@ export function voiceButton(ctx, { compact = false } = {}) {
 }
 
 const SPEAK_KEY = 'fx-voz-hablar';
+/**
+ * La ventana de la conversación. Dos maneras de responder:
+ *  - «teclado» (iPhone y iPad, v47): se responde con el DICTADO DEL TECLADO (el 🎤 del teclado de Apple) y «Enviar». En iPhone el
+ *    reconocimiento de voz de las páginas no entrega lo dicho dentro de la app instalada (WebKit) y falla tras hablar la app, así
+ *    que no se usa: el dictado del teclado funciona siempre. La app igual hace las preguntas en voz alta y en pantalla.
+ *  - «micrófono» (Android y Chrome): la app escucha sola después de cada pregunta; si dos veces no oye nada, pasa a «teclado».
+ */
 export function openVoiceEntry(ctx) {
   const form = getForm('tcpich');
   const eng = () => ctx.engine;
@@ -440,61 +458,84 @@ export function openVoiceEntry(ctx) {
   const io = speechIO();
   let speakOn = true; try { speakOn = localStorage.getItem(SPEAK_KEY) !== '0'; } catch (e) { /* */ }
   const dlg = createTcpDialog({ month: prep.hints.month, categories: prep.categories });
-  const st = { closed: false, listening: false, mode: io.canListen ? 'auto' : 'type', prefix: 'Tarjeta Pichincha.', saving: false };
+  const st = { closed: false, listening: false, mode: !isIOS() && io.canListen ? 'auto' : 'keyboard', misses: 0, prefix: 'Tarjeta Pichincha.', saving: false };
 
   const qEl = el('p', { class: 'vz-q', 'aria-live': 'polite' });
   const hintEl = el('p', { class: 'vz-hint' });
   const heardEl = el('p', { class: 'vz-heard', 'aria-live': 'polite' });
   const stEl = el('p', { class: 'vz-st' });
   const mic = el('button', { type: 'button', class: 'vz-mic', 'aria-label': 'Responder hablando', onclick: () => { if (st.listening) io.stopListening(); else listenNow(); } }, el('span', { 'aria-hidden': 'true', text: '🎤' }));
+  const micRow = el('div', { class: 'vz-microw' }, mic, stEl);
+  if (st.mode === 'auto') mic.setAttribute('autofocus', '');               // con micrófono de la app no se abre el teclado al empezar
   const sumEl = el('dl', { class: 'vz-sum' });
-  const input = el('input', { type: 'text', class: 'vz-in', placeholder: 'O escribe aquí (o dicta con el teclado)', autocomplete: 'off', enterkeyhint: 'send', 'aria-label': 'Respuesta escrita' });
-  const typeForm = el('form', { class: 'vz-type', onsubmit: (e) => { e.preventDefault(); const t = input.value; input.value = ''; if (t.trim()) handle(t, []); } }, input, el('button', { type: 'submit', class: 'btn', text: 'Enviar' }));
+  const input = el('input', { type: 'text', class: 'vz-in', autocomplete: 'off', autocapitalize: 'sentences', enterkeyhint: 'send', 'aria-label': 'Tu respuesta' });
+  input.addEventListener('input', () => io.stopSpeaking());                  // empezó a dictar o escribir: la app deja de hablar
+  const typeForm = el('form', { class: 'vz-type', onsubmit: (e) => {
+    e.preventDefault();
+    const t = input.value; input.value = '';
+    if (st.mode === 'keyboard') input.focus();                              // el teclado queda abierto para la siguiente respuesta
+    if (t.trim()) handle(t, []);
+  } }, input, el('button', { type: 'submit', class: 'btn primary', text: 'Enviar' }));
+  const kbNote = el('p', { class: 'vz-kb small' });
   const speakBox = el('input', { type: 'checkbox', checked: speakOn, onchange: () => { speakOn = speakBox.checked; try { localStorage.setItem(SPEAK_KEY, speakOn ? '1' : '0'); } catch (e) { /* */ } if (!speakOn) io.stopAll(); } });
-  const body = el('div', { class: 'vz' }, qEl, hintEl, el('div', { class: 'vz-microw' }, mic, stEl), heardEl, sumEl, typeForm,
+  const body = el('div', { class: 'vz' }, qEl, hintEl, micRow, typeForm, kbNote, heardEl, sumEl,
     el('label', { class: 'vz-opt' }, speakBox, ' Leer las preguntas en voz alta'),
-    el('p', { class: 'vz-help muted small', text: 'Puedes decir «atrás», «repite», «corrige el monto» o «cancelar».' }));
+    el('p', { class: 'vz-help muted small', text: 'Puedes responder «atrás», «repite», «corrige el monto» o «cancelar».' }));
   const modal = ctx.modal(body, { title: '🎤 Consumo por voz · Tarjeta Pichincha', onClose: () => { st.closed = true; io.stopAll(); } });
 
+  function applyMode() {
+    const kb = st.mode === 'keyboard';
+    micRow.hidden = kb;
+    try { modal.el.parentElement.classList.toggle('vz-top', kb); } catch (e) { /* */ }      // arriba: el teclado no tapa la pregunta
+    input.placeholder = kb ? 'Dicta o escribe aquí' : 'O escribe aquí';
+    kbNote.textContent = kb ? 'Toca el 🎤 del teclado, di la respuesta y toca «Enviar». Si el teclado no tiene 🎤: Ajustes › General › Teclado › Activar dictado.' : '';
+    kbNote.hidden = !kb;
+  }
   const setStatus = (s) => {
     st.listening = s === 'listening';
     mic.classList.toggle('on', s === 'listening');
-    stEl.textContent = s === 'listening' ? 'Escuchando… (toca el micrófono para terminar)' : s === 'speaking' ? 'Hablando…' : s === 'saving' ? 'Guardando…'
-      : st.mode === 'type' ? 'Escribe la respuesta, o toca el micrófono del teclado y dicta.' : 'Toca el micrófono para responder.';
+    stEl.textContent = s === 'listening' ? 'Escuchando… (toca el micrófono para terminar)' : s === 'speaking' ? 'Hablando…' : s === 'saving' ? 'Guardando…' : 'Toca el micrófono para responder.';
   };
   const paintSum = () => sumEl.replaceChildren(...dlg.view().flatMap(([k, val]) => [el('dt', { text: k }), el('dd', { class: val ? '' : 'vz-empty', text: val || '·' })]));
 
+  /** Muestra la pregunta y la dice. Se llama SIEMPRE dentro de un toque o de «Enviar» (iPhone no deja hablar fuera de un toque). */
   async function turn() {
     if (st.closed) return;
     const q = dlg.question();
     qEl.textContent = q.show; hintEl.textContent = q.hint || ''; paintSum();
     const say = ((st.prefix ? st.prefix + ' ' : '') + q.say).trim(); st.prefix = '';
+    if (st.mode === 'keyboard') { if (speakOn && io.canSpeak) io.speak(say); return; }      // no se espera: se puede dictar mientras habla
     if (speakOn && io.canSpeak) { setStatus('speaking'); await io.speak(say); }
     if (st.closed) return;
     if (st.mode === 'auto') listenNow(); else setStatus('idle');
   }
+  function toKeyboard(msg) {
+    st.mode = 'keyboard'; applyMode(); setStatus('idle');
+    heardEl.textContent = msg;
+  }
   async function listenNow() {
-    if (st.closed || st.listening || st.saving) return;
-    if (!io.canListen) { st.mode = 'type'; setStatus('idle'); return; }
+    if (st.closed || st.listening || st.saving || st.mode === 'keyboard') return;
     heardEl.textContent = '';
     setStatus('listening');
     const r = await io.listen((txt) => { heardEl.textContent = '«' + txt + '»'; });
     if (st.closed) return;
     st.listening = false;
     if (r.error) {
-      if (['not-allowed', 'service-not-allowed', 'unsupported', 'audio-capture'].includes(r.error)) {
-        st.mode = 'type'; setStatus('idle');
-        heardEl.textContent = 'Este navegador no deja usar el micrófono aquí. Responde escribiendo, o con el micrófono del teclado.';
-      } else if (r.error === 'network') { st.mode = 'tap'; setStatus('idle'); heardEl.textContent = 'Sin conexión para reconocer la voz. Escribe la respuesta, o vuelve a intentar.'; }
-      else { st.mode = 'tap'; setStatus('idle'); heardEl.textContent = 'No te escuché.'; }     // sin voz o interrumpido: se responde con un toque
+      if (['not-allowed', 'service-not-allowed', 'unsupported', 'audio-capture', 'start'].includes(r.error)) { toKeyboard('Este navegador no deja usar el micrófono de la app (' + r.error + '). Responde con el micrófono del teclado o escribiendo.'); return; }
+      st.misses++;
+      if (st.misses >= 2) { toKeyboard('No logro escucharte con el micrófono de la app. Responde con el micrófono del teclado o escribiendo.'); return; }
+      st.mode = 'tap'; setStatus('idle');
+      heardEl.textContent = r.error === 'network' ? 'Sin conexión para reconocer la voz. Toca el micrófono para intentar otra vez, o escribe.' : 'No te escuché. Toca el micrófono para intentar otra vez.';
       return;
     }
+    st.misses = 0;
     heardEl.textContent = '«' + r.text + '»';
     handle(r.text, r.alts);
   }
   function handle(text, alts) {
     if (st.closed || st.saving) return;
-    if (st.mode === 'tap' && io.canListen) st.mode = 'auto';                    // respondió: vuelve a escuchar solo
+    if (st.mode === 'tap') st.mode = 'auto';                                  // respondió: vuelve a escuchar solo
+    if (st.mode === 'keyboard') heardEl.textContent = '«' + cleanSaid(text) + '»';
     const res = dlg.answer(text, alts);
     if (res.action === 'cancel') { modal.close(); ctx.toast('Consumo por voz cancelado: no se guardó nada.', { ms: 3500 }); return; }
     if (res.action === 'close') { modal.close(); return; }
@@ -503,7 +544,7 @@ export function openVoiceEntry(ctx) {
     turn();
   }
   function save(force) {
-    st.saving = true; setStatus('saving');
+    st.saving = true; if (st.mode !== 'keyboard') setStatus('saving');
     let r;
     try { r = form.add(eng(), dlg.values(), { today: ctx.today(), confirmed: force }); } catch (e) { r = { ok: false, errors: [{ msg: 'No se pudo guardar: ' + (e && e.message || e) }] }; }
     st.saving = false;
@@ -512,12 +553,13 @@ export function openVoiceEntry(ctx) {
     ctx.changed([r.sid || form.sid]);
     const undoBtn = el('button', { class: 'qk-toast-btn', type: 'button', text: 'Deshacer', onclick: () => { const u = form.undoLast(eng(), { token: r.token }); if (u.ok) { ctx.changed([u.sid || form.sid]); ctx.toast('Se deshizo el consumo.', { type: 'ok' }); } else ctx.toast(u.reason, { type: 'warn', ms: 6000 }); } });
     ctx.toast(el('span', {}, 'Guardado por voz: ' + r.label + (r.rowNumber ? ' en la fila ' + r.rowNumber : '') + '. ', undoBtn), { type: 'ok', ms: 10000 });
-    const debt = (r.summary || []).find((s) => s.key === 'deuda') || (r.summary || []).find((s) => s.key === 'acum');
+    const debt = (r.summary || []).find((x) => x.key === 'deuda') || (r.summary || []).find((x) => x.key === 'acum');
     st.prefix = 'Guardado' + (r.rowNumber ? ' en la fila ' + r.rowNumber : '') + '.' + (debt && typeof debt.after === 'number' ? ' ' + debt.label + ': ' + sayMoney(debt.after) + '.' : '');
     dlg.saved();
     turn();
   }
-  setStatus('idle');
+  applyMode(); setStatus('idle');
+  if (st.mode === 'keyboard') input.focus();    // dentro del toque: en el iPhone así se abre el teclado
   turn();                                       // la primera pregunta se dice dentro del toque (iPhone exige un toque para hablar)
   return { close: () => modal.close(), dialog: dlg };
 }

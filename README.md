@@ -174,6 +174,20 @@ la abre, prueba la conexión, la guarda en el dispositivo y baja los datos. No i
   ventana y el Excel, celular y pantalla ancha). `close-test.html` y `dashboard-test.html` montan el Resumen con
   `closeSummary: false` (no abren la ventana del resumen al cerrar).
 
+## Consumo de la Tarjeta Pichincha por voz (v46)
+
+- Solo en el iPhone y el iPad (en la laptop se anota a mano): botón «🎤 Consumo por voz · Tarjeta Pichincha» en Anotar, y «🎤 Por voz»
+  en Movimientos cuando se ve la tarjeta.
+- La app pregunta en voz alta y escucha la respuesta: **mes y año** («¿El consumo es de noviembre de 2026?»; si se dice solo el mes,
+  pregunta el año), categoría o comercio (usa la escritura que ya tiene la hoja, para que las tablas por categoría sumen juntas, y avisa
+  si es nueva), detalle (o «diferido» → saldo diferido pendiente), monto y ajuste. Repite lo que entendió, lee el resumen y guarda con un «sí».
+- Guarda con el mismo formulario de Anotar (`quick.js` → `tcpich.add`): mismas validaciones (un mes lejano pide confirmar), misma fila,
+  mismo Deshacer. Después dice la fila y la deuda del corte, y ofrece anotar otro.
+- Montos con cifras o palabras («45.30», «cuarenta y cinco con treinta», «mil doscientos», «menos 20», «42.48 más 6.01»). En cualquier
+  momento: «atrás», «repite», «corrige el monto», «cancelar».
+- Voz del navegador (Web Speech API: `webkitSpeechRecognition` y `speechSynthesis`). Si el navegador no deja usar el micrófono, se
+  responde escribiendo o con el micrófono del teclado: la conversación es la misma. Código: `js/voice.js` (lógica sin navegador + ventana).
+
 ## Mover celdas como Excel y «Disponible» a la vista (v45)
 
 - **Cortar y pegar = mover, como Excel.** Ctrl+X / Ctrl+V (y el botón nuevo «Cortar» de la barra de la hoja, que en el celular está en «⋯»)

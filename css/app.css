@@ -220,3 +220,27 @@ table.t td.r, table.t th.r { text-align: right; }
   #app.route-hoja .disp-chip { padding: 2px 9px; }
 }
 @media (prefers-reduced-motion: reduce) { .side-disp.up, .side-disp.down, .disp-chip.up, .disp-chip.down { animation: none; } }
+
+/* ---------- v46: consumo de la Tarjeta Pichincha por voz (iPhone, iPad) ---------- */
+.vz-card { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
+.vz-card p { margin: 0; }
+.btn.vz-open { display: inline-flex; align-items: center; justify-content: center; gap: 4px; }
+.btn.vz-big { width: 100%; min-height: 54px; font-size: 16.5px; }
+.vz { display: flex; flex-direction: column; gap: 12px; }
+.vz-q { margin: 2px 0 0; font-size: 21px; font-weight: 700; line-height: 1.25; }
+.vz-hint { margin: -6px 0 0; font-size: 14px; color: var(--muted); }
+.vz-microw { display: flex; align-items: center; gap: 14px; }
+.vz-mic { flex: none; width: 72px; height: 72px; border: 0; border-radius: 50%; background: var(--pri); color: var(--pri-ink); font-size: 30px; cursor: pointer; box-shadow: var(--shadow); }
+.vz-mic.on { background: var(--neg); color: #fff; animation: vzPulse 1.2s ease-in-out infinite; }
+@keyframes vzPulse { 0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--neg) 45%, transparent); } 50% { box-shadow: 0 0 0 12px transparent; } }
+.vz-st { margin: 0; font-size: 14px; color: var(--muted); }
+.vz-heard { margin: 0; min-height: 1.4em; font-style: italic; }
+.vz-sum { display: grid; grid-template-columns: auto 1fr; gap: 5px 14px; margin: 0; padding: 10px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--soft); font-size: 15px; }
+.vz-sum dt { color: var(--muted); font-weight: 600; }
+.vz-sum dd { margin: 0; font-weight: 650; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.vz-sum dd.vz-empty { color: var(--muted); opacity: .5; }
+.vz-type { display: flex; gap: 8px; }
+.vz-type input { flex: 1; min-width: 0; min-height: 44px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); font-size: 16px; }
+.vz-opt { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+.vz-help { margin: 0; }
+@media (prefers-reduced-motion: reduce) { .vz-mic.on { animation: none; } }

@@ -10,7 +10,7 @@ import { todaySerial } from './format.js';
 const { el, toast } = ui;
 const $ = (s, r = document) => r.querySelector(s);
 const optional = async (p) => { try { return await import(p); } catch (e) { console.warn('[módulo opcional no disponible]', p, e.message); return null; } };
-const VERSION = '45';
+const VERSION = '46';
 
 const state = { engine: null, store: null, sync: null, saver: null, archive: null, mods: {}, screenObj: null, grid: null, showHidden: false, saveStatus: 'idle', online: navigator.onLine };
 
@@ -115,7 +115,7 @@ async function boot() {
   applyTheme();
   setBoot('Cargando módulos…', 5);
   await claimSingleWindow();
-  const names = ['store', 'sync-github', 'settings-ui', 'pairing', 'recover', 'ledger', 'dashboard', 'quick', 'archive', 'export', 'pwa', 'invest', 'rubros'];
+  const names = ['store', 'sync-github', 'settings-ui', 'pairing', 'recover', 'ledger', 'dashboard', 'quick', 'archive', 'export', 'pwa', 'invest', 'rubros', 'voice'];
   const mods = await Promise.all(names.map((n) => optional('./' + n + '.js')));
   names.forEach((n, i) => { state.mods[n] = mods[i]; });
   takePairingFromUrl(earlyConnectHash);      // el código que traía la URL al abrir (ya quitado de la barra de direcciones)
@@ -667,7 +667,8 @@ const SCREENS = {
       try { localStorage.setItem('fx-mov-target', t.id); } catch (e) { /* */ }
       try { history.replaceState(null, '', '#/mov/' + t.id); } catch (e) { /* */ }
       child = (t.kind === 'ledger' ? L.mount(body, ctx, { ledgerId: t.id, onAdd: addFlow }) : Q.mountForm(body, ctx, t.id)) || null;
-      if (t.kind !== 'ledger') body.append(el('div', { class: 'lg-bar' }, el('button', { type: 'button', class: 'btn primary lg-add', 'aria-label': 'Nuevo movimiento', onclick: addFlow }, el('span', { 'aria-hidden': 'true', class: 'lg-plus', text: '+' }), ' Movimiento')));   // las tarjetas también tienen su «+»
+      const V = state.mods.voice, vb = t.id === 'tcpich' && V && V.voiceButton ? V.voiceButton(ctx, { compact: true }) : null;   // v46: consumo por voz (solo iPhone/iPad)
+      if (t.kind !== 'ledger') body.append(el('div', { class: 'lg-bar' }, vb, el('button', { type: 'button', class: 'btn primary lg-add', 'aria-label': 'Nuevo movimiento', onclick: addFlow }, el('span', { 'aria-hidden': 'true', class: 'lg-plus', text: '+' }), ' Movimiento')));   // las tarjetas también tienen su «+»
       if (wrap.isConnected) $('#title').textContent = TITLES.mov;
     };
     select.addEventListener('change', () => show(targets.find((t) => t.id === select.value)));
@@ -687,6 +688,9 @@ const SCREENS = {
     const sheetRows = movTargets().map((t) => el('li', { style: { cursor: 'pointer' }, 'data-target': t.id, onclick: () => openForEntry(t) },
       el('div', { class: 'grow' }, el('div', { class: 't', text: (t.kind === 'ledger' ? '🏦  ' : '💳  ') + t.label }), el('div', { class: 's', text: t.kind === 'ledger' ? 'Depósito, retiro, pago o transferencia' : 'Consumos y pagos de la tarjeta' })),
       el('span', { class: 'muted', html: '&rsaquo;' })));
+    // v46: en el iPhone y el iPad, el consumo de la Tarjeta Pichincha también se anota conversando
+    const V = state.mods.voice, vb = V && V.voiceButton ? V.voiceButton(ctx) : null;
+    if (vb) wrap.append(el('div', { class: 'card vz-card' }, vb, el('p', { class: 'muted small', text: 'La app te pregunta cada dato en voz alta (mes y año, categoría, detalle, monto y ajuste) y tú respondes hablando.' })));
     wrap.append(el('div', { class: 'card' }, el('h2', { text: '¿En qué hoja anotas el movimiento?' }), el('p', { class: 'muted', text: 'Elige la hoja: se abre en la primera fila libre para que escribas el movimiento.' }), el('ul', { class: 'list mov-sheets' }, ...sheetRows)));
     return {};
   },

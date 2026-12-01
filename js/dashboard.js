@@ -1268,7 +1268,7 @@ export function mount(host, ctx, opts = {}) {
       const res = applyClose(eng(), plan, { confirmed: true });              // vuelve a planificar: si la hoja cambió mientras se guardaba el archivo, no escribe
       if (!res.ok) return { ok: false, error: res.error + (archived ? ' (El archivo del mes sí se guardó.)' : '') };
       // v48: lo anotado en la tarjeta sin fechas hasta este momento queda en el mes cerrado (corte = última fila; es lo mismo que guardó el archivo)
-      if (archived) import('./rubros.js').then((R) => { try { if (R.setCardCut && R.lastCardRowLive) R.setCardCut(plan.month.key, R.lastCardRowLive(eng())); if (R.loadCardCuts) R.loadCardCuts(ctx, { force: true }); } catch (e) { /* nada */ } }).catch(() => {});
+      if (archived) import('./rubros.js').then((R) => { try { if (R.rememberCardCut && R.lastCardRowLive) R.rememberCardCut(plan.month.key, R.lastCardRowLive(eng())); } catch (e) { /* nada */ } }).catch(() => {});
       const rec = Object.assign({}, res.undo, { archived });
       S.lastClose = rec;
       saveLastClose(rec);

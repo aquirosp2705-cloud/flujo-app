@@ -314,6 +314,12 @@ async function startWithBundle(bundle) {
   updatePill();
   if (state.patrimonioMigrado) toast('Patrimonio actualizado: ahora cuenta tus inversiones sin la reserva' + (typeof state.patrimonioMigrado.after === 'number' ? ' (' + ui.money(state.patrimonioMigrado.after) + ')' : '') + '.', { type: 'ok', ms: 7000 });
   checkPolicyAlert();
+  // v48: cortes de cierre de la tarjeta sin fechas (Ingresos y egresos): se empiezan a leer ya; cuando llegan, se vuelve a pintar el Resumen o la pantalla de ingresos y egresos
+  const Rb = state.mods.rubros;
+  if (Rb && Rb.onCardCutsChange && Rb.loadCardCuts) {
+    Rb.onCardCutsChange(() => { const r = $('#app').dataset.route; if ((r === 'resumen' || r === 'rubros') && state.screenObj && state.screenObj.refresh) { try { state.screenObj.refresh(); } catch (e) { console.warn(e); } } });
+    Rb.loadCardCuts(ctx);
+  }
   if (state.startConflicts && state.startConflicts.length) toast('Hay ' + state.startConflicts.length + ' hoja(s) en conflicto con GitHub: revisa Ajustes → Sincronización.', { type: 'warn', ms: 9000 });
   if (syncOn()) { autoPush(); autoArchive(); }
 }

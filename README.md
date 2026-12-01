@@ -176,16 +176,19 @@ la abre, prueba la conexión, la guarda en el dispositivo y baja los datos. No i
 
 ## Lo anotado antes de cerrar un mes no pasa al mes nuevo (v48)
 
-- «Ingresos y egresos»: la zona de la tarjeta de la hoja de tarjeta y ahorros (`quick.js` · produb) no tiene fechas y su mes se deducía solo por los pagos. Lo anotado
-  después del último pago reconocido se contaba en el mes que se consultara, así que al abrir diciembre aparecían consumos de
-  noviembre. Ahora manda el **cierre**: la última fila de la tarjeta en el archivo mensual de cierre es el corte de ese mes. Lo anotado
-  hasta el corte es de ese mes y lo de después, del siguiente; un mes recién abierto empieza en cero. Los cortes se leen de los
-  archivos de cierre (`loadCardCuts`, una vez por dispositivo y archivo), y al cerrar un mes se fijan al instante (`dashboard.js`).
-  Un corte vale solo para meses ya cerrados (anteriores a L21 de CONSOL): si se deshace un cierre, ese mes vuelve a estar abierto.
-  El mes en curso se lleva todo lo anotado desde el cierre o el pago anterior; un mes que aún no se abre no tiene consumos de la
-  tarjeta. Los meses sin archivo de cierre se siguen ubicando por los pagos.
-- Un abono a la tarjeta por el mismo monto que un pago de tarjeta de la cuenta de ahorros cuenta como pago, aunque su concepto no diga
-  «pago» (por ejemplo «nov26»). Antes se restaba como un consumo negativo.
+- «Ingresos y egresos»: la zona de la tarjeta de la hoja de tarjeta y ahorros (`quick.js` · produb) no tiene fechas y su mes se
+  deducía solo por los pagos. Lo anotado después del último pago reconocido caía en el mes que se consultara, así que al abrir un mes
+  nuevo aparecían consumos del mes anterior.
+- Ahora cada mes **termina en su corte de cierre** (la última fila de la tarjeta en el archivo mensual que se guarda al cerrar) o, si no
+  hay corte, en su último pago reconocido. Empieza después del fin más reciente de un mes anterior. El mes en curso (L21 de CONSOL)
+  llega hasta la última fila, así que un mes recién abierto empieza en cero. Un mes cerrado sin corte ni pago no se lleva nada (sus
+  consumos entran en el siguiente) y un mes que aún no se abre no tiene consumos de la tarjeta. Un corte vale solo para meses ya
+  cerrados: si se deshace un cierre, el mes vuelve a estar abierto.
+- Cortes (`loadCardCuts`): se leen primero de los archivos de este equipo y después de GitHub, solo los meses que hacen falta, una vez
+  por archivo. Al cerrar un mes se guardan al instante (`rememberCardCut`). Cuando llegan, la pantalla se vuelve a pintar
+  (`onCardCutsChange`). Sin red se espera una sola vez y se reintenta después.
+- Un abono cuyo concepto es solo una etiqueta de mes («nov26») cuenta como pago si su monto es el de un pago de tarjeta de la cuenta
+  de ahorros. Antes se restaba como un consumo negativo. Una devolución nunca se toma por pago.
 
 ## Voz en el iPhone con el dictado del teclado (v47)
 

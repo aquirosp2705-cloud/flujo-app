@@ -176,7 +176,7 @@ la abre, prueba la conexión, la guarda en el dispositivo y baja los datos. No i
 
 ## Lo anotado antes de cerrar un mes no pasa al mes nuevo (v48)
 
-- «Ingresos y egresos»: la zona de la tarjeta de «TC produb» no tiene fechas y su mes se deducía solo por los pagos. Lo anotado
+- «Ingresos y egresos»: la zona de la tarjeta de la hoja de tarjeta y ahorros (`quick.js` · produb) no tiene fechas y su mes se deducía solo por los pagos. Lo anotado
   después del último pago reconocido se contaba en el mes que se consultara, así que al abrir diciembre aparecían consumos de
   noviembre. Ahora manda el **cierre**: la última fila de la tarjeta en el archivo mensual de cierre es el corte de ese mes. Lo anotado
   hasta el corte es de ese mes y lo de después, del siguiente; un mes recién abierto empieza en cero. Los cortes se leen de los

@@ -275,7 +275,7 @@ function produbRows(eng, sid, cache) {
 }
 
 /* ===================================================================== v48: cortes de la tarjeta sin fechas (cierre de mes) */
-/* La zona de la tarjeta de la hoja «TC produb» no tiene fechas. Hasta v47 su mes se deducía solo por los pagos: lo anotado después del
+/* La zona de la tarjeta de la hoja de tarjeta y ahorros (LAYOUTS.produb) no tiene fechas. Hasta v47 su mes se deducía solo por los pagos: lo anotado después del
  * último pago reconocido se contaba en el mes que se consultara, así que al abrir un mes nuevo aparecían en él consumos anotados el
  * mes anterior. Ahora manda el CIERRE: al cerrar un mes se guarda una copia de todas las hojas (archivo mensual, origen «cierre»); la
  * última fila de la tarjeta en esa copia es el CORTE de ese mes. Lo anotado hasta el corte es de ese mes (o de antes) y lo de después,

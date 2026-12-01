@@ -30,6 +30,7 @@ import { todaySerial } from './format.js';
 import * as Ledger from './ledger.js';
 import { LAYOUTS, SHEETS as QSHEETS } from './quick.js';
 import { infoFor } from './catalog.js';
+import { SID as CONSOL_SID } from './close.js';
 
 const EPS = 0.005;
 const FEE_MAX = 10;            // una comisión pegada a un egreso no pasa de $10
@@ -260,9 +261,10 @@ function produbRows(eng, sid, cache) {
       if (h === null || Math.abs(h) < EPS) continue;
       const g = textOf(eng.value(sid, r, P.G));
       const x = { r, g, h, mi: null, pay: h < -EPS && RX_PAY.test(conceptKey(g)) };
-      if (x.pay) {                                                      // en orden: un pago no puede ser de un mes anterior al pago de arriba
+      if (h < -EPS) {                                                   // en orden: un pago no puede ser de un mes anterior al pago de arriba
         const p = pays.find((y) => !y.used && y.mi >= lastMi && Math.abs(y.amt + h) < EPS);
-        if (p) { p.used = true; x.mi = p.mi; lastMi = p.mi; }
+        // v48: un abono por el MISMO monto que un pago de tarjeta de la cuenta (que sí tiene mes) es ese pago, aunque su concepto no diga «pago» («nov26»)
+        if (p) { p.used = true; x.pay = true; x.mi = p.mi; lastMi = p.mi; }
       }
       rows.push(x);
     }
@@ -270,6 +272,76 @@ function produbRows(eng, sid, cache) {
   const out = { acct, rows, last };
   if (cache) cache.set('produb', out);
   return out;
+}
+
+/* ===================================================================== v48: cortes de la tarjeta sin fechas (cierre de mes) */
+/* La zona de la tarjeta de la hoja «TC produb» no tiene fechas. Hasta v47 su mes se deducía solo por los pagos: lo anotado después del
+ * último pago reconocido se contaba en el mes que se consultara, así que al abrir un mes nuevo aparecían en él consumos anotados el
+ * mes anterior. Ahora manda el CIERRE: al cerrar un mes se guarda una copia de todas las hojas (archivo mensual, origen «cierre»); la
+ * última fila de la tarjeta en esa copia es el CORTE de ese mes. Lo anotado hasta el corte es de ese mes (o de antes) y lo de después,
+ * del mes siguiente: un mes recién abierto empieza en cero. Un corte solo vale para meses ya cerrados (anteriores al mes en curso de
+ * CONSOL, L21): si se deshace un cierre, ese mes vuelve a estar abierto y su corte no se usa. Los meses sin archivo de cierre siguen
+ * ubicándose por los pagos, como antes. */
+const CUTS = new Map();                                   // 'AAAA-MM' → última fila (base 0) de la zona de la tarjeta al cerrar ese mes
+const CUTS_LS = 'fx-cortes-tarjeta';                      // {clave: {fila, creado, origen}}: lo ya leído de los archivos, para no abrirlos otra vez
+let cutsLoading = null;
+const isKey = (k) => /^\d{4}-\d{2}$/.test(String(k));
+const L21 = { r: 20, c: 11 };                              // CONSOL!L21: mes en curso (lo escribe el cierre, close.js)
+function openMonthIdx(eng) { try { const v = eng.value(CONSOL_SID, L21.r, L21.c); return isNum(v) ? idxOfSerial(v) : null; } catch (e) { return null; } }
+export function setCardCut(key, row) { if (isKey(key) && Number.isInteger(row) && row >= 0) CUTS.set(key, row); }
+export function cardCuts() { return new Map(CUTS); }
+export function clearCardCuts() { CUTS.clear(); cutsLoading = null; }
+/** Última fila (base 0) con algo en la zona de la tarjeta (G concepto o H monto), en una hoja del archivo mensual ([fila, col, valor]). */
+export function lastCardRowOfData(data) {
+  const P = LAYOUTS.produb;
+  let last = -1;
+  for (const c of (data && data.cells) || []) {
+    const r = c[0], col = c[1], v = c[2];
+    if (r < P.cardFirst || r <= last) continue;
+    if ((col === P.G && textOf(v) !== '') || (col === P.H && isNum(v))) last = r;
+  }
+  return last;
+}
+/** Lo mismo, en el libro abierto (para fijar el corte apenas se cierra el mes). */
+export function lastCardRowLive(eng) {
+  if (!eng || typeof eng.sheet !== 'function' || !eng.sheet(QSHEETS.produb)) return -1;
+  return produbRows(eng, QSHEETS.produb, null).last;
+}
+/** Lee de los archivos de cierre los cortes de la tarjeta (cada archivo una sola vez por dispositivo). Nunca lanza. */
+export function loadCardCuts(ctx, { force = false } = {}) {
+  if (cutsLoading && !force) return cutsLoading;
+  cutsLoading = (async () => {
+    const A = ctx && ctx.archive;
+    let saved = {};
+    try { saved = JSON.parse(localStorage.getItem(CUTS_LS) || '{}') || {}; } catch (e) { saved = {}; }
+    for (const [k, x] of Object.entries(saved)) if (x && x.origen === 'cierre' && Number.isInteger(x.fila) && x.fila >= 0 && !CUTS.has(k)) CUTS.set(k, x.fila);
+    if (!A || typeof A.list !== 'function' || typeof A.open !== 'function') return CUTS;
+    let items = [];
+    try { items = await A.list({ remote: true }); } catch (e) { try { items = await A.list({}); } catch (e2) { items = []; } }
+    let changed = false;
+    for (const it of items || []) {
+      if (!it || !isKey(it.key) || (it.source && it.source !== 'cierre')) continue;      // una copia manual no marca el fin de un mes
+      const x = saved[it.key];
+      if (x && (!it.createdAt || !x.creado || x.creado === it.createdAt)) continue;      // ya leído y sin cambios
+      try {
+        const a = await A.open(it.key);
+        const origen = (a && a.info && a.info.source) || it.source || null;
+        const fila = origen === 'cierre' && a && a.sheetDatas && a.sheetDatas[QSHEETS.produb] ? lastCardRowOfData(a.sheetDatas[QSHEETS.produb]) : -1;
+        saved[it.key] = { fila: fila >= 0 ? fila : null, creado: (a && a.info && a.info.createdAt) || it.createdAt || null, origen };
+        if (origen === 'cierre' && fila >= 0) CUTS.set(it.key, fila); else CUTS.delete(it.key);
+        changed = true;
+      } catch (e) { /* sin red o archivo ilegible: ese mes se sigue ubicando por los pagos */ }
+    }
+    if (changed) { try { localStorage.setItem(CUTS_LS, JSON.stringify(saved)); } catch (e) { /* sin almacenamiento: se vuelve a leer la próxima vez */ } }
+    return CUTS;
+  })();
+  return cutsLoading;
+}
+/** Espera los cortes como mucho `ms` (sin red no se queda esperando: se resume con lo que haya). */
+export async function cardCutsReady(ctx, ms = 6000) {
+  if (!ctx) return;
+  let t = 0;
+  try { await Promise.race([loadCardCuts(ctx), new Promise((r) => { t = setTimeout(r, ms); })]); } catch (e) { /* nada */ } finally { clearTimeout(t); }
 }
 
 /** Hoja con la cuenta de ahorros (A, B, D, E) y la tarjeta sin fechas (G, H). */
@@ -290,6 +362,30 @@ function readProdub(eng, acc, card, M, push, notes, moved, cache) {
   const matched = rows.filter((x) => x.mi !== null);
   const bnd = (mi) => { let b = -1, bm = null; for (const x of matched) if (x.mi <= mi && x.r > b) { b = x.r; bm = x.mi; } return { r: b, mi: bm }; };
   const prev = bnd(M.idx - 1);
+  // v48: si hay corte de cierre (archivo mensual) del mes o del anterior, manda el cierre: lo anotado antes de cerrar un mes no pasa al siguiente
+  const openIdx = openMonthIdx(eng);
+  if (openIdx !== null && M.idx > openIdx) {             // un mes que todavía no se abre en CONSOL no tiene consumos de la tarjeta
+    notes.push({ id: 'produb', level: 'info', text: card.label + ' no tiene fechas: sus consumos se cuentan en el mes en curso hasta que lo cierres.' });
+    return;
+  }
+  const cutOf = (idx) => { const m = monthOfIdx(idx); return m && CUTS.has(m.key) && (openIdx === null || idx < openIdx) ? CUTS.get(m.key) : undefined; };
+  const cutEnd = cutOf(M.idx), cutPrev = cutOf(M.idx - 1), isOpen = openIdx !== null && M.idx === openIdx;
+  // el mes en curso se lleva TODO lo anotado desde el cierre (o el pago) anterior, aunque ya tenga su pago: lo de después no es de un mes que aún no existe
+  if (cutEnd !== undefined || cutPrev !== undefined || isOpen) {
+    if (cutPrev === undefined && prev.r < 0) {
+      notes.push({ id: 'produb', level: 'warn', text: card.label + ' no tiene fechas y no se encontró un pago ni un cierre anterior a ' + M.label + ' para ubicar sus consumos: no se incluyó.' });
+      return;
+    }
+    const start = cutPrev !== undefined ? cutPrev : prev.r;
+    const end = cutEnd !== undefined ? cutEnd : last;
+    const consumos = rows.filter((x) => x.r > start && x.r <= end && !x.pay);
+    const desde = cutPrev !== undefined ? 'después del cierre de ' + monthOfIdx(M.idx - 1).label : 'después del pago de ' + (prev.mi !== null ? monthOfIdx(prev.mi).label : 'el mes anterior');
+    const hasta = cutEnd !== undefined ? ' y hasta el cierre de ' + M.name : isOpen ? ' (mes en curso: lo que anotes ahora entra aquí)' : '';
+    const rango = consumos.length ? ' (filas ' + (consumos[0].r + 1) + (consumos.length > 1 ? ' a ' + (consumos[consumos.length - 1].r + 1) : '') + ')' : ' (todavía no hay consumos)';
+    notes.push({ id: 'produb', level: 'info', text: card.label + ' no tiene fechas: se tomaron los consumos anotados ' + desde + hasta + rango + '.' });
+    for (const x of consumos) push({ src: card.id, srcLabel: card.label, sid, r: x.r, c: P.G, when: '', flag: null, dir: 'out', kind: 'out', amount: r2(x.h), concept: x.g || 'Sin detalle' });
+    return;
+  }
   if (!matched.length || prev.r < 0) {
     notes.push({ id: 'produb', level: 'warn', text: card.label + ' no tiene fechas y no se encontró un pago anterior a ' + M.label + ' para ubicar sus consumos: no se incluyó.' });
     return;
@@ -646,11 +742,12 @@ export async function downloadSummary(S) {
 }
 
 /** Carga las hojas que hacen falta (cediendo el hilo) y resume. */
-async function loadSheets(eng) {
+async function loadSheets(eng, ctx = null) {
   for (const sid of SHEETS_USED(eng)) { const sh = eng.sheet(sid); if (sh && !sh.loaded && eng.loadSheetAsync) await eng.loadSheetAsync(sid); }
+  if (ctx) await cardCutsReady(ctx);                                  // v48: los cortes de cierre de la tarjeta sin fechas
 }
-async function compute(ctx, key) { await loadSheets(ctx.engine); return summarizeMonth(ctx.engine, key); }
-async function computeYear(ctx, key, cache) { await loadSheets(ctx.engine); await new Promise((r) => setTimeout(r, 0)); return summarizeYear(ctx.engine, key, { cache }); }
+async function compute(ctx, key) { await loadSheets(ctx.engine, ctx); return summarizeMonth(ctx.engine, key); }
+async function computeYear(ctx, key, cache) { await loadSheets(ctx.engine, ctx); await new Promise((r) => setTimeout(r, 0)); return summarizeYear(ctx.engine, key, { cache }); }
 export { computeYear as computeYearFor, compute as computeMonthFor };
 const todayKey = (ctx) => monthOf(typeof ctx.today === 'function' ? ctx.today() : todaySerial()).key;
 
@@ -734,7 +831,7 @@ export function mount(host, ctx, arg, q) {
         body.replaceChildren(renderSummary(yearView(Y), { onOpen, afterKpis: monthTable(Y, (k) => go(k, null, false)) }));
         return;
       }
-      await loadSheets(ctx.engine);
+      await loadSheets(ctx.engine, ctx);
       const fresh = summarizeMonth(ctx.engine, M.key, { cache: S.cache });
       if (S.dead) return;
       S.data = fresh; dl.disabled = !fresh.count;

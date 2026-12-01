@@ -174,6 +174,19 @@ la abre, prueba la conexión, la guarda en el dispositivo y baja los datos. No i
   ventana y el Excel, celular y pantalla ancha). `close-test.html` y `dashboard-test.html` montan el Resumen con
   `closeSummary: false` (no abren la ventana del resumen al cerrar).
 
+## Lo anotado antes de cerrar un mes no pasa al mes nuevo (v48)
+
+- «Ingresos y egresos»: la zona de la tarjeta de «TC produb» no tiene fechas y su mes se deducía solo por los pagos. Lo anotado
+  después del último pago reconocido se contaba en el mes que se consultara, así que al abrir diciembre aparecían consumos de
+  noviembre. Ahora manda el **cierre**: la última fila de la tarjeta en el archivo mensual de cierre es el corte de ese mes. Lo anotado
+  hasta el corte es de ese mes y lo de después, del siguiente; un mes recién abierto empieza en cero. Los cortes se leen de los
+  archivos de cierre (`loadCardCuts`, una vez por dispositivo y archivo), y al cerrar un mes se fijan al instante (`dashboard.js`).
+  Un corte vale solo para meses ya cerrados (anteriores a L21 de CONSOL): si se deshace un cierre, ese mes vuelve a estar abierto.
+  El mes en curso se lleva todo lo anotado desde el cierre o el pago anterior; un mes que aún no se abre no tiene consumos de la
+  tarjeta. Los meses sin archivo de cierre se siguen ubicando por los pagos.
+- Un abono a la tarjeta por el mismo monto que un pago de tarjeta de la cuenta de ahorros cuenta como pago, aunque su concepto no diga
+  «pago» (por ejemplo «nov26»). Antes se restaba como un consumo negativo.
+
 ## Voz en el iPhone con el dictado del teclado (v47)
 
 - En el iPhone y el iPad la respuesta se da con el **dictado del teclado** (el 🎤 del teclado de Apple) y «Enviar»: el reconocimiento de

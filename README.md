@@ -174,6 +174,22 @@ la abre, prueba la conexión, la guarda en el dispositivo y baja los datos. No i
   ventana y el Excel, celular y pantalla ancha). `close-test.html` y `dashboard-test.html` montan el Resumen con
   `closeSummary: false` (no abren la ventana del resumen al cerrar).
 
+## Lo anotado antes de cerrar un mes no pasa al mes nuevo (v48)
+
+- «Ingresos y egresos»: la zona de la tarjeta de la hoja de tarjeta y ahorros (`quick.js` · produb) no tiene fechas y su mes se
+  deducía solo por los pagos. Lo anotado después del último pago reconocido caía en el mes que se consultara, así que al abrir un mes
+  nuevo aparecían consumos del mes anterior.
+- Ahora cada mes **termina en su corte de cierre** (la última fila de la tarjeta en el archivo mensual que se guarda al cerrar) o, si no
+  hay corte, en su último pago reconocido. Empieza después del fin más reciente de un mes anterior. El mes en curso (L21 de CONSOL)
+  llega hasta la última fila, así que un mes recién abierto empieza en cero. Un mes cerrado sin corte ni pago no se lleva nada (sus
+  consumos entran en el siguiente) y un mes que aún no se abre no tiene consumos de la tarjeta. Un corte vale solo para meses ya
+  cerrados: si se deshace un cierre, el mes vuelve a estar abierto.
+- Cortes (`loadCardCuts`): se leen primero de los archivos de este equipo y después de GitHub, solo los meses que hacen falta, una vez
+  por archivo. Al cerrar un mes se guardan al instante (`rememberCardCut`). Cuando llegan, la pantalla se vuelve a pintar
+  (`onCardCutsChange`). Sin red se espera una sola vez y se reintenta después.
+- Un abono cuyo concepto es solo una etiqueta de mes («nov26») cuenta como pago si su monto es el de un pago de tarjeta de la cuenta
+  de ahorros. Antes se restaba como un consumo negativo. Una devolución nunca se toma por pago.
+
 ## Voz en el iPhone con el dictado del teclado (v47)
 
 - En el iPhone y el iPad la respuesta se da con el **dictado del teclado** (el 🎤 del teclado de Apple) y «Enviar»: el reconocimiento de

@@ -250,3 +250,45 @@ table.t td.r, table.t th.r { text-align: right; }
 .modal-back.vz-top.in .modal { transform: none; }
 .vz-kb { margin: -4px 0 0; color: var(--muted); }
 .vz-type .btn { flex: none; }
+
+/* ---------- v49: Pendientes del mes (casillas que quedan marcadas con una flecha roja; cada mes se desmarcan) ---------- */
+.pd-card, .pd-note { max-width: 720px; margin-inline: auto; }
+.pd-card { padding: 12px 14px 14px; }
+.pd-head { display: flex; align-items: center; gap: 6px; }
+.pd-title { flex: 1; min-width: 0; text-align: center; }
+.pd-title h2 { font-size: 19px; margin: 0; }
+.pd-sub { display: block; font-size: 12.5px; color: var(--muted); }
+.btn.pd-nav { flex: none; min-width: 44px; min-height: 44px; padding: 0; font-size: 26px; line-height: 1; font-weight: 500; }
+.pd-prog { display: flex; align-items: center; gap: 10px; margin: 10px 2px 4px; }
+.pd-bar { flex: 1; height: 8px; border-radius: 99px; background: var(--line); overflow: hidden; }
+.pd-bar > i { display: block; height: 100%; background: var(--pri); border-radius: inherit; transition: width .2s; }
+.pd-count { font-size: 13px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.pd-list { list-style: none; margin: 6px 0 0; padding: 0; }
+.pd-item + .pd-item { border-top: 1px solid var(--line); }
+.pd-row { position: relative; display: flex; align-items: center; gap: 8px; min-height: 54px; padding: 8px 2px; cursor: pointer; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; }
+.pd-cb { position: absolute; left: 0; top: 50%; width: 1px; height: 1px; margin: 0; opacity: 0; pointer-events: none; }
+.pd-box { flex: none; position: relative; width: 26px; height: 26px; border: 2px solid var(--muted); border-radius: 7px; background: var(--card); }
+.pd-item.done .pd-box { background: var(--pri); border-color: var(--pri); }
+.pd-item.done .pd-box::after { content: ''; position: absolute; left: 7px; top: 2px; width: 7px; height: 13px; border: solid var(--pri-ink); border-width: 0 3px 3px 0; transform: rotate(45deg); }
+.pd-cb:focus-visible + .pd-box { outline: 2px solid var(--pri); outline-offset: 2px; }
+.pd-arrow { flex: none; width: 24px; height: 24px; fill: none; stroke: var(--neg); stroke-width: 3.2; stroke-linecap: round; stroke-linejoin: round; visibility: hidden; }
+.pd-item.done .pd-arrow { visibility: visible; }
+.pd-t { flex: 1; min-width: 0; font-size: 16px; overflow-wrap: anywhere; }
+.pd-item.done .pd-t { font-weight: 650; }
+.pd-when { flex: none; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+@media (hover: hover) { .pd-row:hover { background: var(--soft); border-radius: 10px; } }
+.pd-item.edit { display: flex; align-items: center; gap: 4px; padding: 6px 0; }
+.pd-edit-in, .pd-add-in { flex: 1; min-width: 0; min-height: 44px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--ink); font: inherit; font-size: 16px; }
+.pd-edit-in:focus, .pd-add-in:focus { outline: 2px solid var(--pri); outline-offset: -1px; }
+.btn.pd-mini { flex: none; min-width: 44px; min-height: 44px; padding: 0; font-size: 18px; }
+.btn.pd-del { color: var(--neg); }
+.pd-add { display: flex; gap: 8px; margin-top: 12px; }
+.pd-add .btn { flex: none; }
+.pd-tools { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+.pd-tools:empty { display: none; }
+.pd-empty { margin: 8px 2px 0; }
+.pd-note { font-size: 13px; margin-top: 10px; padding-inline: 4px; }
+.badge.pd-badge { flex: none; color: var(--neg); border-color: color-mix(in srgb, var(--neg) 35%, var(--line)); font-weight: 600; }
+.db-actions .btn .db-pend-n { flex: none; min-width: 22px; padding: 1px 7px; border-radius: 99px; background: var(--neg); color: #fff; font-size: 12.5px; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; }
+:root[data-theme="dark"] .db-actions .btn .db-pend-n { color: #2a0d0b; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .db-actions .btn .db-pend-n { color: #2a0d0b; } }

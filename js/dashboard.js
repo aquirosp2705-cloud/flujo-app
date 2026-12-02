@@ -432,6 +432,7 @@ const ICONS = {
   up: 'M5 1.5 9.3 8.5H.7z', down: 'M5 8.5.7 1.5h8.6z', flat: 'M1 5h8',
   plus: 'M12 5v14M5 12h14', search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4', sheet: 'M3 4h18v16H3zM3 10h18M3 15h18M9 4v16M15 4v16',
   lock: 'M5 4h14v16H5zM9 2v4M15 2v4M5 9h14M9 14.5l2 2 4-4.5', bars: 'M4 20V11M10 20V5M16 20v-6M21 20H3', edit: 'M4 20l4-1 11-11-3-3L5 16zM14 6l3 3', chev: 'M9 6l6 6-6 6', check: 'M5 12.5l4.5 4.5L19 7', close: 'M6 6l12 12M18 6L6 18',
+  list: 'M11 6h10M11 12h10M11 18h10M3.5 6l1.5 1.5L8 4.5M3.5 12l1.5 1.5L8 10.5M3.5 18l1.5 1.5L8 16.5',
 };
 function icon(name, size = 16) {
   const filled = name === 'up' || name === 'down';
@@ -1133,16 +1134,27 @@ export function mount(host, ctx, opts = {}) {
   }
 
   /* ---- accesos rápidos ---- */
+  /** v49: «Pendientes del mes», con cuántos quedan sin marcar este mes. null si la app no tiene ese módulo. */
+  function pendingButton() {
+    const ps = typeof ctx.pendingSummary === 'function' ? ctx.pendingSummary() : null;
+    if (!ps) return null;
+    const label = ps.total ? `Pendientes del mes: ${ps.done} de ${ps.total} marcados` : 'Pendientes del mes';
+    return el('button', { class: 'btn db-pend', type: 'button', onclick: () => ctx.navigate('pendientes'), 'aria-label': label, title: label },
+      icon('list', 18), el('span', { text: 'Pendientes' }),
+      ps.pending ? el('b', { class: 'db-pend-n', text: String(ps.pending) }) : ps.total ? icon('check', 16) : null);
+  }
   function renderActions() {
     secActions.replaceChildren();
     const s = D.summary;
     const b = (cls, ic, text, onclick, extra = {}) => el('button', Object.assign({ class: 'btn ' + cls, type: 'button', onclick }, extra), icon(ic, 18), el('span', { text }));
+    const pend = pendingButton();
     secActions.append(
       b('primary', 'plus', 'Movimiento', () => ctx.navigate('mov?nuevo=1'), { 'aria-label': 'Agregar movimiento' }),
       b('', 'sheet', 'Ver hoja ' + (s.ok ? s.sheetName : 'CONSOL'), () => ctx.openSheet(SID)),
       b('', 'search', 'Buscar', () => ctx.navigate('buscar')),
       b('', 'bars', 'Ingresos y egresos', () => ctx.navigate('rubros'), { title: 'Lo que entró y salió este mes en bancos y tarjetas, por rubro' }),
-      b('', 'lock', 'Cerrar mes', onCloseMonth, { disabled: !s.ok || s.empty, title: 'Cierra el mes: guarda el archivo, fija los valores y abre el mes siguiente' }));
+      pend,
+      b(pend ? 'db-closebtn' : '', 'lock', 'Cerrar mes', onCloseMonth, { disabled: !s.ok || s.empty, title: 'Cierra el mes: guarda el archivo, fija los valores y abre el mes siguiente' }));
     if (S.lastClose) secActions.append(el('button', { class: 'db-lastclose', type: 'button', onclick: undoLastClose }, `Deshacer el último cierre (${S.lastClose.label})`));
   }
 

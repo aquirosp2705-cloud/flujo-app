@@ -10,7 +10,7 @@ import { todaySerial } from './format.js';
 const { el, toast } = ui;
 const $ = (s, r = document) => r.querySelector(s);
 const optional = async (p) => { try { return await import(p); } catch (e) { console.warn('[módulo opcional no disponible]', p, e.message); return null; } };
-const VERSION = '48';
+const VERSION = '49';
 
 const state = { engine: null, store: null, sync: null, saver: null, archive: null, mods: {}, screenObj: null, grid: null, showHidden: false, saveStatus: 'idle', online: navigator.onLine };
 
@@ -25,6 +25,12 @@ const ctx = {
   openSheet(sid, { r, c, end, nuevo } = {}) {
     const q = new URLSearchParams(); if (r != null) q.set('r', r); if (c != null) q.set('c', c); if (end) q.set('end', 1); if (nuevo) q.set('nuevo', 1);
     ctx.navigate('hoja/' + sid + (q.toString() ? '?' + q : ''));
+  },
+  /** v49: cuántos «Pendientes del mes» hay marcados este mes ({total, done, pending, label}) o null si el módulo no cargó. */
+  pendingSummary() {
+    const P = state.mods.pendientes;
+    if (!P || !P.summaryFor || !state.engine) return null;
+    try { return P.summaryFor(state.engine.meta, ctx.today()); } catch (e) { console.warn('[pendientes]', e); return null; }
   },
   /** Los módulos llaman a esto después de escribir en el motor. */
   changed(sids = null, src = '') {
@@ -115,7 +121,7 @@ async function boot() {
   applyTheme();
   setBoot('Cargando módulos…', 5);
   await claimSingleWindow();
-  const names = ['store', 'sync-github', 'settings-ui', 'pairing', 'recover', 'ledger', 'dashboard', 'quick', 'archive', 'export', 'pwa', 'invest', 'rubros', 'voice'];
+  const names = ['store', 'sync-github', 'settings-ui', 'pairing', 'recover', 'ledger', 'dashboard', 'quick', 'archive', 'export', 'pwa', 'invest', 'rubros', 'voice', 'pendientes'];
   const mods = await Promise.all(names.map((n) => optional('./' + n + '.js')));
   names.forEach((n, i) => { state.mods[n] = mods[i]; });
   takePairingFromUrl(earlyConnectHash);      // el código que traía la URL al abrir (ya quitado de la barra de direcciones)
@@ -554,7 +560,7 @@ function applyTheme() {
 function setTheme(t) { try { localStorage.setItem('fx-theme', t); } catch (e) { /* */ } applyTheme(); }
 
 /* ------------------------------------------------------------------ navegación */
-const TITLES = { resumen: 'Resumen', mov: 'Movimientos', reg: 'Anotar', hojas: 'Hojas', hoja: 'Hoja', archivo: 'Archivo', buscar: 'Buscar', ajustes: 'Ajustes', rubros: 'Ingresos y egresos' };
+const TITLES = { resumen: 'Resumen', mov: 'Movimientos', reg: 'Anotar', hojas: 'Hojas', hoja: 'Hoja', archivo: 'Archivo', buscar: 'Buscar', ajustes: 'Ajustes', rubros: 'Ingresos y egresos', pendientes: 'Pendientes' };
 function parseHash() {
   const h = location.hash.replace(/^#\/?/, ''); const [path, qs] = h.split('?'); const parts = path.split('/');
   return { name: parts[0] || 'resumen', arg: parts.slice(1).join('/') || null, q: new URLSearchParams(qs || '') };
@@ -581,7 +587,7 @@ async function route() {
   $('#app').dataset.route = key;                            // v45: en el celular, el disponible de la barra de arriba no sale en Resumen (ya está en grande) ni en Archivo
   updateDisp();
   const navKey = key === 'hoja' || key === 'archivo' ? 'hojas' : key === 'rubros' && !document.querySelector('.side [data-nav="rubros"]') ? 'resumen' : key;
-  document.querySelectorAll('[data-nav]').forEach((a) => a.classList.toggle('on', a.dataset.nav === navKey || (key === 'rubros' && a.dataset.nav === 'resumen' && !a.closest('.side'))));
+  document.querySelectorAll('[data-nav]').forEach((a) => a.classList.toggle('on', a.dataset.nav === navKey || (key === 'rubros' && a.dataset.nav === 'resumen' && !a.closest('.side')) || (key === 'pendientes' && a.dataset.nav === 'hojas' && !a.closest('.side'))));   // v49: en el celular «Pendientes» está en Hojas
   $('#title').textContent = TITLES[key];
   document.title = TITLES[key] + ' · Flujo';
   let obj = null;
@@ -714,8 +720,21 @@ const SCREENS = {
       state.archive.count().then((n) => { if (n > 0 && sub.isConnected) sub.textContent = (n === 1 ? '1 mes guardado' : n + ' meses guardados') + ' · toca para consultarlos'; }).catch(() => { });
       return card;
     };
+    /** v49: «Pendientes del mes», la hoja de casillas que se desmarca sola cada mes. */
+    const pendCard = () => {
+      const ps = ctx.pendingSummary(); if (!ps) return null;
+      const go = () => ctx.navigate('pendientes');
+      const sub = ps.total ? ps.done + ' de ' + ps.total + ' marcados en ' + ps.label : 'Tu lista de cosas por hacer cada mes, con casillas';
+      return el('div', { class: 'card arc-entry pd-entry' }, el('ul', { class: 'list' }, el('li', { class: 'arc-entry-li', 'data-go': 'pendientes', style: { cursor: 'pointer' }, role: 'button', tabindex: '0', onclick: go,
+        onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } } },
+      el('span', { class: 'arc-entry-ic', 'aria-hidden': 'true', text: '✅' }),
+      el('div', { class: 'grow' }, el('div', { class: 't', text: 'Pendientes del mes' }), el('div', { class: 's', text: sub })),
+      ps.pending ? el('span', { class: 'badge pd-badge', text: ps.pending + ' sin marcar' }) : null,
+      el('span', { class: 'muted', html: '&rsaquo;' }))));
+    };
     const render = () => {
       wrap.innerHTML = '';
+      const pc = pendCard(); if (pc) wrap.append(pc);
       const ac = archiveCard(); if (ac) wrap.append(ac);
       const hiddenCount = state.engine.sheets.filter(catalog.isHiddenSheet).length;
       for (const g of catalog.groupSheets(state.engine.sheets, { showHidden: state.showHidden })) {
@@ -774,6 +793,12 @@ const SCREENS = {
     setTimeout(() => input.focus(), 50);
   },
   async ajustes(host) { return screenAjustes(host); },
+  /** v49: «Pendientes del mes» — lista con casillas; #/pendientes/AAAA-MM abre un mes anterior. */
+  async pendientes(host, arg) {
+    const P = state.mods.pendientes;
+    if (!P || !P.mount) { host.append(el('div', { class: 'screen' }, el('div', { class: 'card' }, el('h2', { text: 'Pendientes del mes' }), el('p', { class: 'muted', text: 'Esta parte no se pudo cargar. Recarga la app.' })))); return {}; }
+    return P.mount(host, ctx, { month: arg });
+  },
   /** Ingresos y egresos del mes por rubro: #/rubros = mes de hoy · #/rubros/AAAA-MM (js/rubros.js) */
   async rubros(host, arg, q) {
     const R = state.mods.rubros;

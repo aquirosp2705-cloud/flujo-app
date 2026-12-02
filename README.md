@@ -174,6 +174,19 @@ la abre, prueba la conexión, la guarda en el dispositivo y baja los datos. No i
   ventana y el Excel, celular y pantalla ancha). `close-test.html` y `dashboard-test.html` montan el Resumen con
   `closeSummary: false` (no abren la ventana del resumen al cerrar).
 
+## Pendientes del mes (v49)
+
+- Nueva hoja **Pendientes del mes**: una lista de cosas por hacer cada mes, con casillas. Se abre desde el menú de la izquierda
+  (laptop), desde el botón «Pendientes» del Resumen o desde la tarjeta de arriba en **Hojas** (iPhone y iPad).
+- Al marcar un pendiente, la casilla queda marcada con una **flecha roja** y la fecha en que se marcó; el pendiente no se borra
+  ni se tacha. Se desmarca tocándolo otra vez.
+- Cada **mes nuevo del calendario** la misma lista aparece sin marcar. Lo marcado en los meses anteriores queda guardado:
+  con «‹» se consulta (y se puede marcar algo que se hizo tarde).
+- **Editar lista**: cambiar el texto, ordenar con ↑ ↓ y quitar con 🗑. Agregar se hace en el campo «Nuevo pendiente».
+  Quitar un pendiente lo deja de mostrar desde el mes en curso; los meses anteriores lo conservan.
+- Se guarda dentro de `meta.json` (clave `pendientes`), así que se guarda en el dispositivo y se sincroniza con GitHub como el
+  resto de los datos.
+
 ## Lo anotado antes de cerrar un mes no pasa al mes nuevo (v48)
 
 - «Ingresos y egresos»: la zona de la tarjeta de la hoja de tarjeta y ahorros (`quick.js` · produb) no tiene fechas y su mes se

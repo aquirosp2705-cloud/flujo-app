@@ -456,3 +456,7 @@ button.db-kpi:active { transform: none; }
 .db-bal-go .go { color: var(--muted); font-size: 16px; line-height: 1; }
 .db-bal-go:hover { background: var(--soft); }
 .db-bal-go:focus-visible { outline: 2px solid var(--pri); outline-offset: 1px; }
+
+/* ---------- v49: con «Pendientes» quedan cinco botones bajo «Movimiento»: en dos columnas, «Cerrar mes» ocupa la fila entera ---------- */
+@container db (max-width: 539px) { .db-actions > .btn.db-closebtn { grid-column: 1 / -1; } }
+@container db (min-width: 740px) { .db-top .db-actions > .btn.db-closebtn { grid-column: 1 / -1; } }

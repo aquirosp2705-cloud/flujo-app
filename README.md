@@ -174,6 +174,16 @@ la abre, prueba la conexión, la guarda en el dispositivo y baja los datos. No i
   ventana y el Excel, celular y pantalla ancha). `close-test.html` y `dashboard-test.html` montan el Resumen con
   `closeSummary: false` (no abren la ventana del resumen al cerrar).
 
+## Ajustes del reloj (v51)
+
+- **El título manda.** Cuando la fecha va en la misma fila que el título (iPad, celular horizontal y laptop), el título de
+  la pantalla se ve completo primero y el reloj usa el espacio que sobra: día largo («Jueves 3 de diciembre de 2026») →
+  día corto («jue 3 dic 2026») → día recortado con «…» → solo la hora. La hora nunca se recorta. En el celular vertical
+  (franja debajo de la barra) no cambia nada.
+- **Flujo abierto de un día a otro:** a medianoche, Resumen (su línea con la fecha) y Pendientes (el mes) se ponen al día
+  solos, junto con el reloj. Las demás pantallas no se vuelven a dibujar, así no se pierde nada a medio escribir.
+- **Más contraste:** la fecha ya no va atenuada, también se lee bien en modo oscuro.
+
 ## Fecha y hora arriba (v50)
 
 - La fecha y la hora del equipo se ven arriba en **todas las pantallas**, como el «Disponible»:
@@ -182,8 +192,8 @@ la abre, prueba la conexión, la guarda en el dispositivo y baja los datos. No i
   - **Celular vertical**: en una franja fina al pie de la barra de arriba; la fila del título, el «Disponible», la lupa y la
     sincronización queda igual que antes.
 - Cambia sola al pasar cada minuto (también a medianoche y en el cambio de año) y se pone al día en cuanto la app vuelve a
-  verse después de bloquear el iPhone. Hora de 12 horas («a. m.» / «p. m.»), como en Ajustes. Si falta espacio se recorta el
-  día, nunca la hora.
+  verse después de bloquear el iPhone. Hora de 12 horas («a. m.» / «p. m.»), como en Ajustes. Si falta espacio se acorta el
+  día, nunca la hora (ver v51).
 
 ## Pendientes del mes (v49)
 

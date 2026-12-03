@@ -297,7 +297,7 @@ table.t td.r, table.t th.r { text-align: right; }
 /* Si falta espacio se recorta el día (con «…»), nunca la hora. */
 .top-clock { display: flex; align-items: baseline; flex: 0 1 auto; min-width: 0; white-space: nowrap; font-size: 13px; line-height: 1.25; font-variant-numeric: tabular-nums; }
 .top-clock[hidden] { display: none; }
-.top-clock .tc-d { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; opacity: .9; }
+.top-clock .tc-d { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }   /* v51: sin opacidad (contraste AA también en modo oscuro) */
 .top-clock .tc-sep { flex: none; white-space: pre; opacity: .65; }
 .top-clock .tc-t { flex: none; font-weight: 700; }
 .top-clock .tc-short { display: none; }
@@ -316,3 +316,16 @@ table.t td.r, table.t th.r { text-align: right; }
   #app.route-hoja .top { padding-bottom: 19px; }
   #app.route-hoja .top-clock { bottom: 3px; }
 }
+
+/* v51: con el reloj en la misma fila (600 px o más) el título se ve completo primero y el reloj ocupa lo que sobra:
+ * día largo → día corto → día recortado con «…» → solo la hora (nunca se recorta la hora). Lo decide el ancho que le
+ * queda al reloj (container query); los umbrales están en em para que valgan con la fuente de cada equipo. */
+@media (min-width: 600px) {
+  .top h1 { flex: 1 1 auto; }                     /* el título pide su ancho completo… */
+  .top-clock { flex: 1000 1 0; min-width: 6em; justify-content: flex-end; container-type: inline-size; }   /* …y el reloj toma el resto */
+  .top-clock .tc-d { flex: 1 1 0; text-align: right; }
+}
+@media (min-width: 900px) {
+  @container (max-width: 24.5em) { .top-clock .tc-long { display: none; } .top-clock .tc-short { display: block; } }
+}
+@container (max-width: 11.5em) { .top-clock .tc-d, .top-clock .tc-sep { display: none; } }   /* no cabe ni «jue 3 dic…»: solo la hora */

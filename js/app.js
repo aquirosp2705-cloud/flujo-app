@@ -10,7 +10,7 @@ import { todaySerial, clockParts } from './format.js';
 const { el, toast } = ui;
 const $ = (s, r = document) => r.querySelector(s);
 const optional = async (p) => { try { return await import(p); } catch (e) { console.warn('[módulo opcional no disponible]', p, e.message); return null; } };
-const VERSION = '50';
+const VERSION = '51';
 
 const state = { engine: null, store: null, sync: null, saver: null, archive: null, mods: {}, screenObj: null, grid: null, showHidden: false, saveStatus: 'idle', online: navigator.onLine };
 
@@ -538,12 +538,20 @@ function updateClock() {
   if (!box || state.closed) return;                                 // «Cerrar Flujo»: el reloj se detiene
   const now = new Date(), p = clockParts(now);
   if (p.iso !== clockKey) {                                         // solo se toca la página cuando cambia el minuto
+    const newDay = clockKey !== '' && p.iso.slice(0, 10) !== clockKey.slice(0, 10);
     clockKey = p.iso;
     box.setAttribute('datetime', p.iso);
     $('#topClockL').textContent = p.long; $('#topClockS').textContent = p.short; $('#topClockT').textContent = p.time;
     box.hidden = false;
+    if (newDay) refreshForNewDay();
   }
   clockT = setTimeout(updateClock, 60000 - (now.getSeconds() * 1000 + now.getMilliseconds()) + 200);   // un instante después del cambio de minuto
+}
+/* v51: si Flujo queda abierto de un día a otro, Resumen (su línea «Jueves 3 de diciembre») y Pendientes (el mes) se ponen al
+ * día junto con el reloj. Solo esas dos pantallas: no tienen formularios a medio llenar que un refresco pudiera borrar. */
+function refreshForNewDay() {
+  const r = $('#app').dataset.route;
+  if ((r === 'resumen' || r === 'pendientes') && state.screenObj && state.screenObj.refresh) { try { state.screenObj.refresh(); } catch (e) { console.warn(e); } }
 }
 function startClock() {
   updateClock();

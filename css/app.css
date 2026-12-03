@@ -310,6 +310,7 @@ table.t td.r, table.t th.r { text-align: right; }
   .top-clock .tc-short { display: block; }
 }
 @media (max-width: 599px) {          /* celular vertical: franja fina al pie de la barra (la fila de arriba queda igual que antes) */
+  :root { --top-h: 67px; }           /* la barra crece 13 px: los avisos de pwa.css (top = --top-h + 8 px) bajan lo mismo y no tapan la fecha */
   .top { padding-bottom: 21px; }
   .top-clock { position: absolute; left: 14px; right: 14px; bottom: 5px; font-size: 12px; line-height: 15px; }
   #app.route-hoja .top { padding-bottom: 19px; }

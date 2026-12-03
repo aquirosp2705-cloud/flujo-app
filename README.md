@@ -174,6 +174,17 @@ la abre, prueba la conexión, la guarda en el dispositivo y baja los datos. No i
   ventana y el Excel, celular y pantalla ancha). `close-test.html` y `dashboard-test.html` montan el Resumen con
   `closeSummary: false` (no abren la ventana del resumen al cerrar).
 
+## Fecha y hora arriba (v50)
+
+- La fecha y la hora del equipo se ven arriba en **todas las pantallas**, como el «Disponible»:
+  - **Laptop e iPad horizontal**: a la derecha de la barra de arriba, junto a la sincronización («Jueves 3 de diciembre de 2026 · 3:07 p. m.»).
+  - **iPad vertical y celular horizontal**: en la misma fila de la barra, en versión corta («jue 3 dic 2026 · 3:07 p. m.»).
+  - **Celular vertical**: en una franja fina al pie de la barra de arriba; la fila del título, el «Disponible», la lupa y la
+    sincronización queda igual que antes.
+- Cambia sola al pasar cada minuto (también a medianoche y en el cambio de año) y se pone al día en cuanto la app vuelve a
+  verse después de bloquear el iPhone. Hora de 12 horas («a. m.» / «p. m.»), como en Ajustes. Si falta espacio se recorta el
+  día, nunca la hora.
+
 ## Pendientes del mes (v49)
 
 - Nueva hoja **Pendientes del mes**: una lista de cosas por hacer cada mes, con casillas. Se abre desde el menú de la izquierda

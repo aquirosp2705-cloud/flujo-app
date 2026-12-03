@@ -182,3 +182,26 @@ export function parseInput(text, st, opts) {
 export const serialToDate = (n) => new Date(Date.UTC(1899, 11, 30) + Math.floor(n) * 86400000);
 export const dateToSerial = (d) => Math.round((Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) - Date.UTC(1899, 11, 30)) / 86400000);
 export const todaySerial = () => dateToSerial(new Date());
+
+/* v50: fecha y hora de la barra de arriba (todas las pantallas). Hora de 12 horas, como se usa en Ecuador y como Ajustes
+ * muestra las fechas (es-EC: «3:07 p. m.»). Los nombres van escritos aquí para que se vean igual en el iPhone, el iPad y la
+ * laptop, sin depender del idioma del equipo. Los espacios de «p. m.» no se cortan (U+00A0). */
+const CLOCK_DAYS = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
+const CLOCK_DAYS3 = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'];
+const CLOCK_MONTHS = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+const CLOCK_MONTHS3 = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+/**
+ * Textos del reloj para una fecha (hora local del equipo).
+ * @returns {{long:string, short:string, time:string, iso:string}}
+ *   long «Jueves 3 de diciembre de 2026» · short «jue 3 dic 2026» · time «3:07 p. m.» · iso «2026-12-03T15:07» (atributo datetime)
+ */
+export function clockParts(d = new Date()) {
+  const p2 = (n) => String(n).padStart(2, '0');
+  const h = d.getHours(), mi = d.getMinutes(), day = CLOCK_DAYS[d.getDay()];
+  return {
+    long: day.charAt(0).toUpperCase() + day.slice(1) + ' ' + d.getDate() + ' de ' + CLOCK_MONTHS[d.getMonth()] + ' de ' + d.getFullYear(),
+    short: CLOCK_DAYS3[d.getDay()] + ' ' + d.getDate() + ' ' + CLOCK_MONTHS3[d.getMonth()] + ' ' + d.getFullYear(),
+    time: ((h % 12) || 12) + ':' + p2(mi) + ' ' + (h < 12 ? 'a. m.' : 'p. m.'),
+    iso: d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate()) + 'T' + p2(h) + ':' + p2(mi),
+  };
+}

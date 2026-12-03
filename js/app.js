@@ -5,12 +5,12 @@ import { Engine, loadBundle, normSheetName, colLetter } from './engine.js';
 import { SheetGrid } from './grid.js';
 import * as ui from './ui.js';
 import * as catalog from './catalog.js';
-import { todaySerial } from './format.js';
+import { todaySerial, clockParts } from './format.js';
 
 const { el, toast } = ui;
 const $ = (s, r = document) => r.querySelector(s);
 const optional = async (p) => { try { return await import(p); } catch (e) { console.warn('[módulo opcional no disponible]', p, e.message); return null; } };
-const VERSION = '49';
+const VERSION = '50';
 
 const state = { engine: null, store: null, sync: null, saver: null, archive: null, mods: {}, screenObj: null, grid: null, showHidden: false, saveStatus: 'idle', online: navigator.onLine };
 
@@ -294,6 +294,7 @@ async function startWithBundle(bundle) {
     catch (e) { console.warn('[archivo] no disponible:', e && e.message); }
   }
   $('#boot').remove(); $('#app').hidden = false;
+  startClock();                                                     // v50: fecha y hora arriba, en todas las pantallas
   $('#side-ver').textContent = 'Versión ' + VERSION;
   const btnClose = $('#btnClose'); if (btnClose) btnClose.addEventListener('click', closeProgram);
   // llegó un enlace de conexión a un dispositivo que ya tiene datos: se abre Ajustes (donde está el bloque de pegar el código)
@@ -525,6 +526,30 @@ function updateDisp() {
   clearTimeout(disp.flashT); disp.flashT = setTimeout(() => { for (const box of [side, top]) box.classList.remove('up', 'down'); }, 1800);
   const l = $('#topDispL'); l.textContent = (up ? '▲ ' : '▼ ') + ui.money(Math.abs(disp.delta));
   clearTimeout(disp.labelT); disp.labelT = setTimeout(() => { l.textContent = 'Disponible'; }, 8000);
+}
+
+/* v50: fecha y hora arriba, en todas las pantallas (laptop: a la derecha de la barra; iPad vertical: en la misma fila;
+ * celular: una línea fina debajo de la barra). Cambia justo al pasar cada minuto y se pone al día en cuanto la app vuelve
+ * a verse (el iPhone suspende los temporizadores mientras está bloqueado). */
+let clockT = 0, clockKey = '';
+function updateClock() {
+  clearTimeout(clockT);
+  const box = $('#topClock');
+  if (!box || state.closed) return;                                 // «Cerrar Flujo»: el reloj se detiene
+  const now = new Date(), p = clockParts(now);
+  if (p.iso !== clockKey) {                                         // solo se toca la página cuando cambia el minuto
+    clockKey = p.iso;
+    box.setAttribute('datetime', p.iso);
+    $('#topClockL').textContent = p.long; $('#topClockS').textContent = p.short; $('#topClockT').textContent = p.time;
+    box.hidden = false;
+  }
+  clockT = setTimeout(updateClock, 60000 - (now.getSeconds() * 1000 + now.getMilliseconds()) + 200);   // un instante después del cambio de minuto
+}
+function startClock() {
+  updateClock();
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') updateClock(); });
+  window.addEventListener('pageshow', updateClock);
+  window.addEventListener('focus', updateClock);
 }
 
 /**

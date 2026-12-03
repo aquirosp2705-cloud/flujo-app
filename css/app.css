@@ -292,3 +292,26 @@ table.t td.r, table.t th.r { text-align: right; }
 .db-actions .btn .db-pend-n { flex: none; min-width: 22px; padding: 1px 7px; border-radius: 99px; background: var(--neg); color: #fff; font-size: 12.5px; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; }
 :root[data-theme="dark"] .db-actions .btn .db-pend-n { color: #2a0d0b; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .db-actions .btn .db-pend-n { color: #2a0d0b; } }
+
+/* ---------- v50: fecha y hora arriba, en todas las pantallas ---------- */
+/* Si falta espacio se recorta el día (con «…»), nunca la hora. */
+.top-clock { display: flex; align-items: baseline; flex: 0 1 auto; min-width: 0; white-space: nowrap; font-size: 13px; line-height: 1.25; font-variant-numeric: tabular-nums; }
+.top-clock[hidden] { display: none; }
+.top-clock .tc-d { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; opacity: .9; }
+.top-clock .tc-sep { flex: none; white-space: pre; opacity: .65; }
+.top-clock .tc-t { flex: none; font-weight: 700; }
+.top-clock .tc-short { display: none; }
+@media (min-width: 900px) {          /* laptop y iPad horizontal: a la derecha de la barra, junto a la sincronización */
+  .top-clock { font-size: 13.5px; color: var(--ink); }
+  .top-clock .tc-d, .top-clock .tc-sep { color: var(--muted); opacity: 1; }
+}
+@media (min-width: 600px) and (max-width: 899px) {   /* iPad vertical y celular horizontal: en la misma fila, versión corta («jue 3 dic 2026») */
+  .top-clock .tc-long { display: none; }
+  .top-clock .tc-short { display: block; }
+}
+@media (max-width: 599px) {          /* celular vertical: franja fina al pie de la barra (la fila de arriba queda igual que antes) */
+  .top { padding-bottom: 21px; }
+  .top-clock { position: absolute; left: 14px; right: 14px; bottom: 5px; font-size: 12px; line-height: 15px; }
+  #app.route-hoja .top { padding-bottom: 19px; }
+  #app.route-hoja .top-clock { bottom: 3px; }
+}

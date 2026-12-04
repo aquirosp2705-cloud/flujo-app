@@ -5,7 +5,8 @@ import { Engine, loadBundle, normSheetName, colLetter } from './engine.js';
 import { SheetGrid } from './grid.js';
 import * as ui from './ui.js';
 import * as catalog from './catalog.js';
-import { todaySerial, clockParts } from './format.js';
+import { todaySerial } from './format.js';
+import * as fmt from './format.js';   // v51: así, si el equipo aún tiene en caché un format.js viejo (sin clockParts), la app arranca igual (sin reloj)
 
 const { el, toast } = ui;
 const $ = (s, r = document) => r.querySelector(s);
@@ -535,8 +536,8 @@ let clockT = 0, clockKey = '';
 function updateClock() {
   clearTimeout(clockT);
   const box = $('#topClock');
-  if (!box || state.closed) return;                                 // «Cerrar Flujo»: el reloj se detiene
-  const now = new Date(), p = clockParts(now);
+  if (!box || state.closed || typeof fmt.clockParts !== 'function') return;   // «Cerrar Flujo»: el reloj se detiene
+  const now = new Date(), p = fmt.clockParts(now);
   if (p.iso !== clockKey) {                                         // solo se toca la página cuando cambia el minuto
     const newDay = clockKey !== '' && p.iso.slice(0, 10) !== clockKey.slice(0, 10);
     clockKey = p.iso;

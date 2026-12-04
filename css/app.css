@@ -322,7 +322,7 @@ table.t td.r, table.t th.r { text-align: right; }
  * queda al reloj (container query); los umbrales están en em para que valgan con la fuente de cada equipo. */
 @media (min-width: 600px) {
   .top h1 { flex: 1 1 auto; }                     /* el título pide su ancho completo… */
-  .top-clock { flex: 1000 1 0; min-width: 6em; justify-content: flex-end; container-type: inline-size; }   /* …y el reloj toma el resto */
+  .top-clock { flex: 1000 1 0; min-width: 7em; justify-content: flex-end; container-type: inline-size; }   /* …y el reloj toma el resto (7em: la hora cabe con cualquier fuente) */
   .top-clock .tc-d { flex: 1 1 0; text-align: right; }
 }
 @media (min-width: 900px) {

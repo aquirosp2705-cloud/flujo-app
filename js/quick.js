@@ -25,6 +25,12 @@ import { Engine, colIndex, colLetter } from './engine.js';
 import { el, money, dateText, monthText, dateInputValue, serialFromInput } from './ui.js';
 import { todaySerial } from './format.js';
 
+/* v52: sugerencias al escribir (lo que ya usaste). Módulo aparte: si no carga, quedan las listas del navegador (<datalist>). */
+let SG = null;
+const SG_READY = import('./suggest.js').then((m) => (SG = m)).catch((e) => { console.warn('[sugerencias] no disponibles', e && e.message); return null; });
+const withSG = (fn) => { if (SG) fn(SG); else SG_READY.then((m) => { if (m) fn(m); }); };
+const SG_CACHE = new WeakMap();                                   // índice de sugerencias por preparación de la hoja
+
 /* ================================================================== identificadores de hojas */
 export const SHEETS = { carro: 's18', poliza: 's05', tcpich: 's03', produb: 's04' };
 export function setSheetIds(map) { Object.assign(SHEETS, map || {}); }
@@ -559,10 +565,11 @@ function tcpCutStart(eng, sid, p) {
 }
 /** categorías usadas en las últimas filas, de más a menos frecuentes (se conserva la escritura más usada de cada una) */
 function tcpCategories(eng, sid, p) {
-  const groups = new Map();
+  const groups = new Map(), entries = [];
   for (let r = p; r >= Math.max(TCP.first, p - 400); r--) {
     const t = textAt(eng, sid, r, TCP.B);
     if (!t.trim() || isFiller(t.trim())) continue;
+    entries.push({ text: t.trim() });
     const k = normText(t), g = groups.get(k) || { n: 0, forms: new Map() };
     g.n++; g.forms.set(t.trim(), (g.forms.get(t.trim()) || 0) + 1); groups.set(k, g);
   }
@@ -571,7 +578,18 @@ function tcpCategories(eng, sid, p) {
     const best = [...g.forms].sort((a, b) => b[1] - a[1])[0][0];
     index.set(k, best); list.push(best);
   }
-  return { list: list.slice(0, 60), index };
+  return { list: list.slice(0, 60), index, entries };
+}
+/** v52: textos de una columna para las sugerencias, de la fila más reciente (`to`) a la más vieja (`from`); ctxCol = columna cuyo texto
+ *  acompaña a cada uno (p. ej. la categoría junto al detalle). Sin rellenos («xx»), sin textos sin letras ni demasiado largos. */
+function colEntries(eng, sid, col, from, to, ctxCol = null) {
+  const out = [];
+  for (let r = to; r >= from; r--) {
+    const t = textAt(eng, sid, r, col).replace(/\s+/g, ' ').trim();
+    if (!t || t.length > 80 || isFiller(t) || !/\p{L}/u.test(t)) continue;
+    out.push(ctxCol === null ? { text: t } : { text: t, ctx: textAt(eng, sid, r, ctxCol) });
+  }
+  return out;
 }
 function tcpPrepare(eng, opts) {
   const sid = needSheet(eng, 'tcpich'), sh = eng.sheet(sid);
@@ -592,6 +610,7 @@ function tcpPrepare(eng, opts) {
     ok: true, formId: 'tcpich', sid, lastRow: p, nextRow: r, hasTemplate: tpl,
     cut: { start, accumulated: acc, deferred, debt: acc === null ? null : acc + deferred, count },
     categories: cats.list, catIndex: cats.index, hints: { month: monthStart(monthNum(opts.today)) }, warnings,
+    catEntries: cats.entries, detEntries: colEntries(eng, sid, TCP.C, Math.max(TCP.first, p - 400), p, TCP.B),      // v52: sugerencias
   };
 }
 function tcpValidate(eng, prep, v, opts) {
@@ -714,8 +733,8 @@ function prbPrepare(eng, opts) {
   if (unpaired.length) warnings.push({ code: 'unpaired', level: 'warn', msg: (unpaired.length === 1 ? 'Un pago de la cuenta' : unpaired.length + ' pagos de la cuenta') + ' no aparece' + (unpaired.length === 1 ? '' : 'n') + ' registrado' + (unpaired.length === 1 ? '' : 's') + ' en la tarjeta: ' + unpaired.map((u) => money(u.amount) + (u.month ? ' (' + monthLabel(u.month) + ')' : '')).join(', ') + '.', unpaired });
   return {
     ok: true, formId: 'produb', sid, mode, nextRow: mode === 'cuenta' ? (full ? null : ar) : cr,
-    card: { lastRow: cp, nextRow: cr, hasTemplate: isFormulaAt(eng, sid, cr, PRB.I), debt: numAt(eng, sid, cp, PRB.I), concepts: prbCounts(eng, sid, PRB.G, Math.max(PRB.cardFirst, cp - 120), cp) },
-    account: { lastRow: ap, nextRow: full ? null : ar, full, free, balance: numAt(eng, sid, ap, PRB.F), concepts: prbCounts(eng, sid, PRB.B, Math.max(PRB.acctFirst, ap - 80), ap), month: numAt(eng, sid, ap, PRB.A) },
+    card: { lastRow: cp, nextRow: cr, hasTemplate: isFormulaAt(eng, sid, cr, PRB.I), debt: numAt(eng, sid, cp, PRB.I), concepts: prbCounts(eng, sid, PRB.G, Math.max(PRB.cardFirst, cp - 120), cp), entries: colEntries(eng, sid, PRB.G, PRB.cardFirst, cp) },
+    account: { lastRow: ap, nextRow: full ? null : ar, full, free, balance: numAt(eng, sid, ap, PRB.F), concepts: prbCounts(eng, sid, PRB.B, Math.max(PRB.acctFirst, ap - 80), ap), entries: colEntries(eng, sid, PRB.B, PRB.acctFirst, ap), month: numAt(eng, sid, ap, PRB.A) },
     unpaired, hints: { month: monthStart(monthNum(opts.today)) }, warnings,
   };
 }
@@ -934,10 +953,10 @@ const UI = {
       const dif = S.values.cKind === 'diferido';
       return [
         { key: 'month', type: 'month', label: 'Mes del consumo', help: 'Se guarda el primer día del mes.' },
-        { key: 'B', type: 'text', list: p.categories, label: 'Categoría o comercio', ph: 'Elige o escribe', help: 'Escríbela igual que en consumos anteriores: las tablas por categoría comparan el texto exacto.' },
+        { key: 'B', type: 'text', list: p.categories, suggest: 'cat', label: 'Categoría o comercio', ph: 'Escribe las primeras letras', help: 'Al escribir salen las que ya usaste: toca una y queda igual que en los consumos anteriores (las tablas por categoría comparan el texto exacto).' },
         { key: 'cKind', type: 'seg', label: 'La columna C es', options: [['detalle', 'Detalle'], ['diferido', 'Saldo diferido']] },
         dif ? { key: 'C', type: 'money', ops: true, unit: '$', label: 'Saldo diferido pendiente (USD)', ph: 'p. ej. 100-25', help: 'Lo que queda por pagar después de la cuota de este mes.' }
-          : { key: 'C', type: 'text', label: 'Detalle (opcional)', ph: 'p. ej. nombre del comercio', help: 'Texto libre. Un número aquí se tomaría como saldo diferido.' },
+          : { key: 'C', type: 'text', suggest: 'det', label: 'Detalle (opcional)', ph: 'p. ej. nombre del comercio', help: 'Texto libre. Al escribir salen los detalles que ya usaste (primero los de esa categoría). Un número aquí se tomaría como saldo diferido.' },
         { key: 'D', type: 'money', ops: true, unit: '$', label: dif ? 'Cuota o monto del mes (USD)' : 'Monto del consumo (USD)', ph: 'p. ej. 42.48+6.01' },
         { key: 'E', type: 'money', ops: true, unit: '$', label: 'Ajuste (opcional)', ph: 'p. ej. 0.31', help: 'Comisión, IVA o interés (+); descuento o reverso (−).' },
       ];
@@ -953,12 +972,12 @@ const UI = {
       const cuenta = S.values.mode === 'cuenta';
       const mode = { key: 'mode', type: 'seg', label: '¿Qué vas a registrar?', options: [['tarjeta', 'Tarjeta'], ['cuenta', 'Cuenta de ahorros']] };
       if (!cuenta) return [mode,
-        { key: 'G', type: 'text', list: p.card.concepts, label: 'Concepto', ph: 'p. ej. compra en línea', help: 'Consumo o pago de la tarjeta.' },
+        { key: 'G', type: 'text', list: p.card.concepts, suggest: 'card', label: 'Concepto', ph: 'p. ej. compra en línea', help: 'Consumo o pago de la tarjeta. Al escribir salen los que ya usaste.' },
         { key: 'H', type: 'money', ops: true, unit: '$', label: 'Monto (USD)', ph: 'p. ej. 25.50 o -100', help: 'Positivo = consumo. Negativo = pago o crédito.' }];
       const showPair = /pago/i.test(String(S.values.B || '')) && parseAmount(S.values.E).ok && parseAmount(S.values.E).value < 0;
       return [mode,
         { key: 'A', type: 'month', label: 'Mes del movimiento', help: 'Se guarda el primer día del mes.' },
-        { key: 'B', type: 'text', list: p.account.concepts, label: 'Concepto', ph: 'p. ej. depósito' },
+        { key: 'B', type: 'text', list: p.account.concepts, suggest: 'acct', label: 'Concepto', ph: 'p. ej. depósito', help: 'Al escribir salen los que ya usaste.' },
         { key: 'E', type: 'money', ops: true, unit: '$', label: 'Monto con signo (USD)', ph: 'p. ej. 100 o -50', help: 'Positivo = entra dinero. Negativo = sale (pago, retiro).' },
         { key: 'D', type: 'money', ops: true, unit: '$', label: 'Ajuste o impuesto (opcional)', ph: 'p. ej. -0.31', help: 'Con signo; entra en el saldo.' },
         showPair ? { key: 'alsoCard', type: 'check', label: 'También registrar este pago en la tarjeta (monto negativo)' } : null].filter(Boolean);
@@ -976,7 +995,7 @@ export function mountForm(host, ctx, formId) {
     return { destroy() { root.remove(); }, refresh() {} };
   }
   const S = { dead: false, prep: null, values: {}, touched: new Set(), showErrors: false, preview: null, last: null, saving: false, today: undefined, refreshes: 0, sig: '', timer: 0 };
-  const els = { inputs: {}, defs: {}, help: {}, err: {}, live: {} };
+  const els = { inputs: {}, defs: {}, help: {}, err: {}, live: {}, sg: {} };
   const eng = () => ctx.engine;
   const info = formInfo(form, ctx.engine);
   const optsNow = () => { const o = { today: S.today }; if (formId === 'produb') o.mode = S.values.mode || 'tarjeta'; return o; };
@@ -1031,19 +1050,30 @@ export function mountForm(host, ctx, formId) {
       return wrap;
     }
     const attrs = { id, name: f.key, autocomplete: 'off', 'data-key': f.key, 'aria-describedby': [id + '-h', id + '-l', id + '-e'].join(' '), enterkeyhint: 'next', placeholder: f.ph || '' };
-    let input;
+    let input = null;
     if (f.type === 'month') input = hasMonthInput() ? el('input', Object.assign(attrs, { type: 'month' })) : el('input', Object.assign(attrs, { type: 'text', inputmode: 'numeric', placeholder: 'AAAA-MM' }));
     else if (f.type === 'date') input = el('input', Object.assign(attrs, { type: 'date' }));
     else if (f.type === 'int') input = el('input', Object.assign(attrs, { type: 'text', inputmode: 'numeric', pattern: '[0-9]*' }));
     else if (f.type === 'money') input = el('input', Object.assign(attrs, { type: 'text', inputmode: 'decimal', autocapitalize: 'none', spellcheck: 'false' }));
-    else {
+    let dl = null;
+    if (!input) {
       input = el('input', Object.assign(attrs, { type: 'text', autocapitalize: 'sentences' }));
-      if (f.list && f.list.length) { const dl = el('datalist', { id: id + '-dl' }); for (const o of f.list) dl.append(el('option', { value: o })); input.setAttribute('list', id + '-dl'); wrap.append(dl); }
+      if (f.list && f.list.length) { dl = el('datalist', { id: id + '-dl' }); for (const o of f.list) dl.append(el('option', { value: o })); input.setAttribute('list', id + '-dl'); wrap.append(dl); }
     }
     els.inputs[f.key] = input;
+    if (f.suggest) {                                      // v52: lista propia con lo que ya usaste (reemplaza la del navegador)
+      const mine = input;
+      withSG((M) => {
+        if (S.dead || els.inputs[f.key] !== mine || els.sg[f.key]) return;      // el campo ya se reemplazó
+        if (dl) { mine.removeAttribute('list'); dl.remove(); }
+        els.sg[f.key] = M.attachSuggest(mine, { source: (q) => suggestFor(f.suggest, q), label: 'Lo que ya usaste: ' + f.label.toLowerCase() });
+      });
+    }
     const v = S.values[f.key]; if (v !== undefined && v !== null) input.value = String(v);
     input.addEventListener('input', () => { S.values[f.key] = input.value; S.touched.add(f.key); onChange(f.key, false); });
     input.addEventListener('keydown', (e) => {
+      const sg = els.sg[f.key];
+      if (sg && sg.onKey(e)) return;                       // v52: ↑ ↓ Enter Esc para la lista de sugerencias abierta
       if (e.key !== 'Enter') return;
       e.preventDefault();
       const all = [...els.fields.querySelectorAll('input:not([type=checkbox]),button.qk-seg-b')], i = all.indexOf(input);
@@ -1060,7 +1090,20 @@ export function mountForm(host, ctx, formId) {
     wrap.append(el('label', { for: id, text: f.label }), row, help, live, err);
     return wrap;
   }
+  /** v52: sugerencias de un campo: lo ya escrito en esa columna de la hoja (índice perezoso, uno por preparación). */
+  function suggestFor(kind, q) {
+    const p = S.prep;
+    if (!SG || !p || !p.ok) return [];
+    const src = kind === 'cat' ? p.catEntries : kind === 'det' ? p.detEntries : kind === 'card' ? p.card && p.card.entries : kind === 'acct' ? p.account && p.account.entries : null;
+    if (!src || !src.length) return [];
+    let cache = SG_CACHE.get(p);
+    if (!cache) { cache = {}; SG_CACHE.set(p, cache); }
+    const hist = cache[kind] || (cache[kind] = SG.buildHistory(src));
+    return SG.matchHistory(hist, q, { limit: 6, ctx: kind === 'det' ? String(S.values.B || '') : '' });
+  }
+  function dropSuggest() { for (const h of Object.values(els.sg)) { try { h.destroy(); } catch (e) { /* */ } } els.sg = {}; }
   function renderFields() {
+    dropSuggest();
     els.inputs = {}; els.defs = {}; els.help = {}; els.err = {}; els.live = {};
     const defs = spec.fields(S, S.prep);
     els.fields.replaceChildren(...defs.map(buildField));
@@ -1267,7 +1310,7 @@ export function mountForm(host, ctx, formId) {
   })();
   return {
     refresh,
-    destroy() { S.dead = true; clearTimeout(S.timer); root.remove(); },
+    destroy() { S.dead = true; clearTimeout(S.timer); dropSuggest(); root.remove(); },
     /* para pruebas */ state: S, els,
   };
 }

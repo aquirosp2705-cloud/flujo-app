@@ -94,6 +94,7 @@ esa copia es la que se sube al repositorio privado. Al abrir la app, cada dispos
 
 * `js/engine.js` — modelo de hojas y motor de cálculo (HyperFormula) con compatibilidad Excel: `SUMIF` con rangos de distinto tamaño, `VALUE("300,00")`, año bisiesto de 1900, comparaciones con acento. Carga diferida de las hojas "finales".
 * `js/grid.js` — cuadrícula virtualizada tipo hoja de cálculo (teclado, ratón, táctil, portapapeles, relleno, deshacer).
+* `js/suggest.js` — sugerencias al escribir (lo ya usado en la columna o el campo), para la hoja y los formularios.
 * `js/format.js` — formatos de número de Excel (SSF) y conversión de lo que se teclea.
 * `js/store.js`, `js/sync-github.js`, `js/settings-ui.js` — almacenamiento local (IndexedDB), sincronización con GitHub y su pantalla de ajustes.
 * `js/pairing.js` — código de conexión para enlazar dispositivos (PBKDF2-SHA256 + AES-256-GCM con WebCrypto; formato documentado en el encabezado del archivo).
@@ -173,6 +174,22 @@ la abre, prueba la conexión, la guarda en el dispositivo y baja los datos. No i
   `assignMonths`) y `_e2e/rubros_e2e.py` (41: aviso al abrir con el reloj en 03/12, pantalla, cierre de noviembre con la
   ventana y el Excel, celular y pantalla ancha). `close-test.html` y `dashboard-test.html` montan el Resumen con
   `closeSummary: false` (no abren la ventana del resumen al cerrar).
+
+## Sugerencias al escribir (v52)
+
+- **En la hoja:** al escribir texto en una celda sale una lista con lo que ya escribiste en esa columna y empieza con esas
+  letras (o tiene una palabra que empieza así). En el celular y la tableta se escribe en la barra de arriba y la lista sale
+  debajo de ella. Se toca una y queda en la celda, sin escribirla completa; la celda sigue elegida.
+- No importan tildes ni mayúsculas («res» encuentra «Restaurante»). Si escribiste lo mismo de dos formas, sale la forma más
+  usada. Primero sale lo más usado y lo más reciente. Si la columna de la izquierda tiene texto (por ejemplo, el detalle junto
+  a la categoría), primero sale lo que usaste junto a ese mismo texto.
+- **Con teclado:** ↓ y ↑ eligen, Enter o Tab usan la elegida (Enter baja, Tab pasa a la derecha) y Esc cierra la lista. Si
+  no eliges ninguna, Enter guarda lo que escribiste, como siempre.
+- **Cuándo no sale:** con números, fechas o fórmulas (lo que empieza con = + −) ni en columnas sin textos.
+- **En los formularios de la tarjeta** (Movimientos) la categoría, el detalle y el concepto usan la misma lista. Antes era la
+  lista del navegador, que no se veía igual en todos los equipos. El detalle muestra primero lo usado con la categoría escrita.
+- Para desarrolladores: `js/suggest.js` (índice y orden de las sugerencias, sin DOM; y la lista flotante). Se carga aparte:
+  si no cargara, la hoja y los formularios funcionan igual, sin la lista.
 
 ## Ajustes del reloj (v51)
 

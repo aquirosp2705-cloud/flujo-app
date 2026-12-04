@@ -15,6 +15,11 @@ import { cellKey as K, colLetter, addrToA1, a1ToAddr, sheetRef } from './engine.
 import { fmtCell, styleCss, editText, parseInput, isDateFormat } from './format.js';
 import { toSpanish } from './formula-es.js';
 
+/* v52: al escribir texto en una celda sale una lista con lo que ya se usó en esa columna (como el autocompletar de Excel).
+ * Se carga aparte: si suggest.js no llegara a cargar, la hoja funciona igual, sin la lista. */
+let SG = null;
+const SG_READY = import('./suggest.js').then((m) => { SG = m; return m; }).catch((e) => { console.warn('[sugerencias] no disponibles', e && e.message); return null; });
+
 /* v40: lo copiado dentro de la app vive aquí, no en cada cuadrícula: al cambiar de hoja y pegar se pegan las FÓRMULAS (como Excel), no valores fijos. */
 let CLIP = null;
 const clipNorm = (t) => String(t == null ? '' : t).replace(/\r\n?/g, '\n').replace(/\n+$/, '');
@@ -167,6 +172,8 @@ export class SheetGrid {
         else if (e.key === 'Escape') { e.preventDefault(); this._draftCancel(); }
         return;
       }
+      if (this._sgBar && this._sgBar.onKey(e)) return;      // v52: teclas para la lista de sugerencias abierta
+      if (e.key === 'Enter' || e.key === 'Escape') this._sgClose();
       if (e.key === 'Enter') { e.preventDefault(); if (!this.barDirty && this._isTextFormulaAt(this.anchor.r, this.anchor.c)) this.barDirty = true; this._commitBar(); this._focusKb(); this._move(1, 0); }
       else if (e.key === 'Escape') { e.preventDefault(); this.barDirty = false; this.bar.blur(); this._focusKb(); this._updateBar(); }
     });
@@ -179,6 +186,82 @@ export class SheetGrid {
     on(this.nameBox, 'focus', () => this.nameBox.select());
     if (this.tools) on(this.tools, 'click', (e) => { const b = e.target.closest('button[data-act]'); if (b) this._tool(b.dataset.act); });
     const more = q('.fxg-more'); if (more) on(more, 'click', () => r.classList.toggle('fxg-tools-open'));
+    // v52: lista de lo ya usado en la columna, al escribir en la celda (laptop) o en la barra de fórmulas (celular y tableta)
+    const sgSetup = () => {
+      if (this._dead || !SG || this._sgEd) return;
+      const label = 'Lo que ya usaste en esta columna';
+      this._sgEd = SG.attachSuggest(this.ed, { source: (t) => this._suggestFor(t, 'ed'), onPick: (t, how) => this._pickSuggestion(t, how, 'ed'), label, minWidth: 200, maxWidth: 360 });
+      this._sgBar = SG.attachSuggest(this.bar, { source: (t) => this._suggestFor(t, 'bar'), onPick: (t, how) => this._pickSuggestion(t, how, 'bar'), label, minWidth: 200, maxWidth: 520 });
+    };
+    if (SG) sgSetup(); else SG_READY.then(sgSetup);
+  }
+
+  /* ------------------------------------------------------- v52: sugerencias al escribir (lo que ya se usó en la columna) */
+  _sgClose() { if (this._sgEd) this._sgEd.close(); if (this._sgBar) this._sgBar.close(); }
+  /** Celda que se está escribiendo con `which` ('ed' = la celda misma, 'bar' = la barra de fórmulas), o null. */
+  _sgTarget(which) {
+    if (!this.sh || this.opts.readOnly || this.xdraft) return null;
+    if (which === 'ed') return this.edit ? { r: this.edit.r, c: this.edit.c } : null;
+    if (!this.barEditing || this.edit) return null;
+    const m = this.sh.mergeAt(this.anchor.r, this.anchor.c);
+    return m ? { r: m.r0, c: m.c0 } : { r: this.anchor.r, c: this.anchor.c };
+  }
+  /** Solo para texto (con al menos una letra): nunca para números, fechas ni fórmulas (= + − al principio). */
+  _suggestFor(text, which) {
+    const s = String(text == null ? '' : text), t = s.trimStart();
+    if (!SG || !t || '=+-'.includes(t[0]) || !/\p{L}/u.test(t)) return [];
+    const at = this._sgTarget(which);
+    if (!at) return [];
+    this._sgCell = { sid: this.sid, r: at.r, c: at.c };
+    const hist = this._colHistory(at.r, at.c);
+    if (!hist) return [];
+    return SG.matchHistory(hist, s, { limit: 6, ctx: this._leftText(at.r, at.c) });
+  }
+  /** Texto de la celda de la izquierda (p. ej. la categoría junto al detalle): lo usado junto a ese mismo texto sale primero. */
+  _leftText(r, c) {
+    if (c < 1) return '';
+    const v = this.eng.raw(this.sid, r, c - 1);
+    return typeof v === 'string' && v[0] !== '=' ? v : '';
+  }
+  /** Textos escritos en la columna c (no fórmulas), de la fila más cercana hacia arriba a la más lejana; luego los de abajo. */
+  _colHistory(r, c) {
+    const key = this.sid + ':' + r + ':' + c;
+    if (this._sgCache && this._sgCache.key === key) return this._sgCache.hist;
+    const eng = this.eng, sid = this.sid, rows = this.sh.rows, entries = [];
+    const take = (k) => {
+      const v = eng.raw(sid, k, c);
+      if (typeof v !== 'string' || !v || v[0] === '=') return;
+      const t = v.replace(/\s+/g, ' ').trim();
+      if (t.length < 2 || t.length > 80 || !/\p{L}/u.test(t) || /^[x\/\s\-_.=*]+$/i.test(t)) return;
+      entries.push({ text: t, ctx: this._leftText(k, c) });
+    };
+    try {
+      for (let k = r - 1; k >= 0 && k >= r - 2500; k--) take(k);
+      for (let k = r + 1; k < rows && k <= r + 300; k++) take(k);
+    } catch (e) { console.warn('[sugerencias]', e); }
+    const hist = entries.length ? SG.buildHistory(entries) : null;
+    this._sgCache = { key, hist };
+    return hist;
+  }
+  /** Elegida una sugerencia: se escribe en la celda. Tocarla o hacer clic deja la celda elegida; Enter baja y Tab pasa a la derecha. */
+  _pickSuggestion(text, how, which) {
+    const move = how === 'enter' ? { dr: 1, dc: 0 } : how === 'tab' ? { dr: 0, dc: 1 } : how === 'shift-tab' ? { dr: 0, dc: -1 } : null;
+    if (which === 'ed' && this.edit) {
+      this.ed.value = text; this.bar.value = text;
+      this._commitEdit(move);
+      return;
+    }
+    if (which === 'bar' && this.barEditing && !this.edit && !this.xdraft) {
+      this.bar.value = text; this.barDirty = true;
+      this._commitBar();
+      this._focusKb();                                       // cierra el teclado del celular; la barra vuelve a mostrar la celda
+      this.barEditing = false; this._updateBar(); this._paintRefs('');
+      if (move) this._move(move.dr, move.dc);
+      return;
+    }
+    // el navegador ya había cerrado la edición (el foco salió antes del toque): se escribe en la celda donde se estaba escribiendo
+    const at = this._sgCell;
+    if (at && at.sid === this.sid && this.sh && !this.opts.readOnly) { this._applyText(at.r, at.c, text); this._updateBar(); }
   }
 
   /** Confirma una edición a medias (celda o barra de fórmulas) antes de salir de la hoja. */
@@ -249,6 +332,9 @@ export class SheetGrid {
   _isTextFormulaAt(r, c) { const x = this.eng.raw(this.sid, r, c); return typeof x === 'string' && x[0] === '=' && this.sh.textCells.has(K(r, c)); }
 
   destroy() {
+    this._dead = true;
+    if (this._sgEd) this._sgEd.destroy();
+    if (this._sgBar) this._sgBar.destroy();
     for (const [t, ev, fn, o] of this._listeners) t.removeEventListener(ev, fn, o);
     this._listeners = []; if (this._ro) this._ro.disconnect();
     if (this._raf) { cancelAnimationFrame(this._raf); this._raf = 0; }      // un repintado pendiente leería el motor DESPUÉS de soltarlo (p. ej. el visor del archivo lo libera al salir)
@@ -261,6 +347,7 @@ export class SheetGrid {
   /** Abre una hoja. opts: {r,c} celda a seleccionar · end:true salta al último dato */
   open(sid, o = {}) {
     if (this.edit) this._cancelEdit();
+    this._sgCache = null; this._sgCell = null;
     this.sid = sid; this.sh = this.eng.sheet(sid);
     this.nodes.forEach(n => n.remove()); this.nodes.clear();
     this.root.classList.toggle('fxg-nogrid', this.sh.gridlines === false);
@@ -272,7 +359,7 @@ export class SheetGrid {
     this._paint(true);
     return this;
   }
-  refresh() { if (!this.sh) return; this._relayoutIfGrown(); this._paint(true); this._updateBar(); this._updateStatus(); }
+  refresh() { if (!this.sh) return; this._sgCache = null; this._relayoutIfGrown(); this._paint(true); this._updateBar(); this._updateStatus(); }
   /**
    * Modo solo lectura (p. ej. el visor del archivo mensual): sin edición, pegado, relleno, borrado ni deshacer; se puede seleccionar,
    * copiar, cambiar el zoom y moverse. La barra de fórmulas pasa a ser de solo lectura (se puede ver y copiar su contenido).
@@ -849,6 +936,7 @@ export class SheetGrid {
   }
   _onEdKey(e) {
     if (!this.edit) return;
+    if (this._sgEd && this._sgEd.onKey(e)) return;          // v52: ↑ ↓ Enter Tab Esc son para la lista de sugerencias si está abierta
     const k = e.key;
     if (k === 'Enter') { e.preventDefault(); this._commitEdit({ dr: e.shiftKey ? -1 : 1, dc: 0 }); }
     else if (k === 'Tab') { e.preventDefault(); this._commitEdit({ dr: 0, dc: e.shiftKey ? -1 : 1 }); }
@@ -868,6 +956,7 @@ export class SheetGrid {
   }
   _commitEdit(move) {
     const e = this.edit; if (!e) return;
+    this._sgClose();
     this.edit = null; this._pointReset(); this._paintRefs('');
     const text = this.ed.value;
     this.ed.style.display = 'none';
@@ -876,7 +965,7 @@ export class SheetGrid {
     this._updateBar();
     if (move) this._move(move.dr, move.dc);
   }
-  _cancelEdit() { if (!this.edit) return; this.edit = null; this._pointReset(); this._paintRefs(''); this.ed.style.display = 'none'; this._focusKb(); this._updateBar(); }
+  _cancelEdit() { if (!this.edit) return; this._sgClose(); this.edit = null; this._pointReset(); this._paintRefs(''); this.ed.style.display = 'none'; this._focusKb(); this._updateBar(); }
   _commitBar() {
     if (this.opts.readOnly || !this.barDirty || !this.sh) { this.barDirty = false; return; }
     this.barDirty = false;
@@ -936,6 +1025,7 @@ export class SheetGrid {
   }
   /** steps = cuántas operaciones del motor hizo este cambio (rellenar pega fila por fila): Deshacer las revierte todas juntas. */
   _afterChange(changes, { fromUndo = false, steps = 1, dirty = null } = {}) {
+    this._sgCache = null;                                    // v52: lo escrito cuenta para las próximas sugerencias
     if (!fromUndo) { this._pushHist({ hf: true, steps, dirty }); this._redoN = []; }   // v45: dirty = hojas que tocó un «mover» (para guardarlas también al deshacer)
     this._relayoutIfGrown();
     this._paint(true); this._paintSel(); this._updateBar(); this._updateStatus();

@@ -1,0 +1,258 @@
+/* suggest.js — v52: sugerencias mientras escribes («lo que ya usaste»), como el autocompletar de Excel.
+ *
+ * Datos (sin DOM, se prueban en Node):
+ *   normKey(texto)                          clave sin tildes, mayúsculas ni signos: «Gasolina/Carro» -> «gasolina carro»
+ *   buildHistory(entradas, {recent})        índice de lo usado. entradas = [{ text, ctx }] (o textos) de la MÁS RECIENTE a la más vieja;
+ *                                           ctx = contexto opcional de ese uso (p. ej. la categoría de la misma fila).
+ *                                           Las escrituras que solo cambian en tildes o mayúsculas son UNA sugerencia, con la escritura más usada.
+ *   matchHistory(índice, escrito, {limit, ctx})
+ *                                           [texto]: primero los que EMPIEZAN con lo escrito, luego los que tienen una palabra que empieza
+ *                                           así y, desde 3 letras, los que lo contienen. Dentro de cada grupo, primero los usados con el
+ *                                           mismo contexto y después los más usados y recientes. No repite lo que ya está escrito tal cual.
+ *   matchRange(texto, escrito)              [inicio, fin) de lo escrito dentro del texto (para resaltarlo en negrita), o null.
+ *
+ * Interfaz:
+ *   attachSuggest(input, { source(escrito) -> [texto], onPick(texto, how), label, limit, minWidth, maxWidth })
+ *     -> { onKey(e), update(), close(), isOpen(), destroy() }
+ *   - La lista se abre al ESCRIBIR (evento input), nunca solo por enfocar el campo.
+ *   - Es flotante (position: fixed, dentro de <body>): no la recorta ningún contenedor con desplazamiento. Va debajo del campo, o encima
+ *     si abajo no cabe (el teclado del celular tapa la mitad de abajo: se mide con visualViewport).
+ *   - Tocar o pulsar una sugerencia NO quita el foco del campo (mousedown sin acción por omisión): el teclado sigue abierto.
+ *   - Teclado: el dueño del campo llama onKey(e) al principio de su propio keydown; devuelve true si la tecla era para la lista
+ *     (↑ ↓ eligen, Enter/Tab usan la marcada, Esc cierra). Sin una sugerencia marcada, Enter y Tab siguen haciendo lo de siempre.
+ *   - how = 'click' | 'enter' | 'tab' | 'shift-tab'. Sin onPick, se escribe el texto en el campo y se avisa con un evento input.
+ */
+
+const MARKS = /[̀-ͯ]/g;
+const LETTER = /[a-z]/;
+
+/** Clave para comparar: sin tildes ni mayúsculas, y cualquier signo o espacio repetido cuenta como UN espacio. */
+export function normKey(t) {
+  return String(t ?? '').normalize('NFD').replace(MARKS, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+}
+
+const clean = (t) => String(t ?? '').replace(/\s+/g, ' ').trim();
+
+/** Índice de lo usado. entries: de la más reciente a la más vieja. Se ignoran textos sin letras. */
+export function buildHistory(entries, { recent = 40 } = {}) {
+  const map = new Map();
+  let n = 0;
+  for (const it of entries || []) {
+    const isObj = it !== null && typeof it === 'object';
+    const text = clean(isObj ? it.text : it);
+    if (!text) continue;
+    const key = normKey(text);
+    if (!key || !LETTER.test(key)) continue;
+    let e = map.get(key);
+    if (!e) { e = { key, count: 0, recent: 0, first: n, forms: new Map(), ctx: new Map() }; map.set(key, e); }
+    e.count++;
+    if (n < recent) e.recent++;
+    const f = e.forms.get(text);
+    if (f) f.n++; else e.forms.set(text, { n: 1, at: n });
+    const c = isObj && it.ctx ? normKey(it.ctx) : '';
+    if (c) e.ctx.set(c, (e.ctx.get(c) || 0) + 1);
+    n++;
+  }
+  const items = [];
+  for (const e of map.values()) {
+    let best = '', bn = -1, ba = Infinity;
+    for (const [t, f] of e.forms) if (f.n > bn || (f.n === bn && f.at < ba)) { best = t; bn = f.n; ba = f.at; }      // la escritura más usada; si empatan, la más reciente
+    items.push({ key: e.key, text: best, count: e.count, recent: e.recent, first: e.first, ctx: e.ctx });
+  }
+  return { items, total: n };
+}
+
+/** Sugerencias para lo escrito (ver arriba). */
+export function matchHistory(hist, typed, { limit = 6, ctx = '' } = {}) {
+  if (!hist || !Array.isArray(hist.items)) return [];
+  const q = normKey(typed);
+  if (!q) return [];
+  const raw = clean(typed), cx = ctx ? normKey(ctx) : '', span = Math.max(1, hist.total);
+  const out = [];
+  for (const e of hist.items) {
+    let tier;
+    if (e.key.startsWith(q)) tier = 0;
+    else if ((' ' + e.key).includes(' ' + q)) tier = 1;                 // una palabra empieza con lo escrito («car» → «Gasolina/Carro»)
+    else if (q.length >= 3 && e.key.includes(q)) tier = 2;
+    else continue;
+    if (e.text === raw) continue;                                       // ya está escrito tal cual: no hace falta sugerirlo
+    out.push({ e, tier, same: cx && e.ctx.has(cx) ? 1 : 0, score: 3 * e.recent + 0.35 * e.count + 6 * (1 - e.first / span) });
+  }
+  out.sort((a, b) => a.tier - b.tier || b.same - a.same || b.score - a.score || (a.e.text < b.e.text ? -1 : a.e.text > b.e.text ? 1 : 0));
+  return out.slice(0, Math.max(0, limit)).map((x) => x.e.text);
+}
+
+/** [inicio, fin) de lo escrito dentro de `text` (sin importar tildes, mayúsculas ni signos), o null. Prefiere el principio y luego un inicio de palabra. */
+export function matchRange(text, typed) {
+  const q = normKey(typed);
+  const s = String(text ?? '');
+  if (!q || !s) return null;
+  let norm = '';
+  const at = [];                                                        // at[i] = índice en `s` del carácter que dio norm[i]
+  for (let i = 0; i < s.length; i++) {
+    let n = s[i].normalize('NFD').replace(MARKS, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ');
+    if (n === ' ' && (norm === '' || norm[norm.length - 1] === ' ')) continue;      // espacios al inicio o repetidos: uno solo
+    for (const ch of n) { norm += ch; at.push(i); }
+  }
+  let k = norm.startsWith(q) ? 0 : norm.indexOf(' ' + q);
+  if (k > 0) k++;
+  else if (k !== 0) k = norm.indexOf(q);
+  if (k < 0) return null;
+  let end = at[k + q.length - 1] + 1;
+  while (end < s.length && /^[̀-ͯ]$/.test(s[end])) end++;    // tilde suelta (texto en NFD) del último carácter
+  return [at[k], end];
+}
+
+/* ===================================================================== interfaz */
+let SEQ = 0;
+
+export function attachSuggest(input, opts = {}) {
+  const o = Object.assign({ source: () => [], onPick: null, label: 'Sugerencias: lo que ya usaste', limit: 6, minWidth: 180, maxWidth: 480 }, opts);
+  const id = 'sg-' + (++SEQ);
+  const list = document.createElement('ul');
+  list.className = 'sg-list'; list.id = id; list.hidden = true;
+  list.setAttribute('role', 'listbox'); list.setAttribute('aria-label', o.label);
+  let items = [], active = -1, open = false, dead = false, quiet = false, raf = 0, blurT = 0, typed = '';
+
+  input.setAttribute('role', 'combobox');
+  input.setAttribute('aria-autocomplete', 'list');
+  input.setAttribute('aria-expanded', 'false');
+  input.setAttribute('aria-controls', id);
+
+  const onInput = () => update();
+  const onBlur = () => { clearTimeout(blurT); blurT = setTimeout(close, 150); };   // margen por si el navegador quita el foco antes del clic
+  const onFocus = () => clearTimeout(blurT);
+  input.addEventListener('input', onInput);
+  input.addEventListener('blur', onBlur);
+  input.addEventListener('focus', onFocus);
+  list.addEventListener('mousedown', (e) => e.preventDefault());       // el campo no pierde el foco (ni el teclado del celular)
+  list.addEventListener('click', (e) => {
+    const li = e.target && e.target.closest ? e.target.closest('.sg-opt') : null;
+    if (!li || !list.contains(li)) return;
+    e.preventDefault();
+    pick(Number(li.dataset.i), 'click');
+  });
+
+  const onWin = () => schedule();
+  const onFocusIn = (e) => { if (e.target !== input && !list.contains(e.target)) close(); };
+  function listen(on) {
+    const f = on ? 'addEventListener' : 'removeEventListener', vv = window.visualViewport;
+    window[f]('resize', onWin);
+    document[f]('scroll', onWin, true);                                // cualquier contenedor que se desplace (captura)
+    document[f]('focusin', onFocusIn);
+    if (vv) { vv[f]('resize', onWin); vv[f]('scroll', onWin); }
+  }
+
+  function render() {
+    const kids = items.map((t, i) => {
+      const li = document.createElement('li');
+      li.className = 'sg-opt'; li.id = id + '-' + i; li.dataset.i = String(i);
+      li.setAttribute('role', 'option'); li.setAttribute('aria-selected', 'false');
+      const r = matchRange(t, typed);
+      if (r && r[1] > r[0]) {
+        const b = document.createElement('b'); b.textContent = t.slice(r[0], r[1]);
+        li.append(t.slice(0, r[0]), b, t.slice(r[1]));
+      } else li.textContent = t;
+      return li;
+    });
+    list.replaceChildren(...kids);
+  }
+  function setActive(i) {
+    active = i;
+    const kids = list.children;
+    for (let k = 0; k < kids.length; k++) kids[k].setAttribute('aria-selected', k === i ? 'true' : 'false');
+    if (i >= 0 && kids[i]) {
+      input.setAttribute('aria-activedescendant', kids[i].id);
+      const li = kids[i];
+      if (li.offsetTop < list.scrollTop) list.scrollTop = li.offsetTop;
+      else if (li.offsetTop + li.offsetHeight > list.scrollTop + list.clientHeight) list.scrollTop = li.offsetTop + li.offsetHeight - list.clientHeight;
+    } else input.removeAttribute('aria-activedescendant');
+  }
+  function schedule() { if (!open || raf) return; raf = requestAnimationFrame(() => { raf = 0; place(); }); }
+  /** Debajo del campo o encima si abajo no cabe; siempre dentro de lo que se ve (visualViewport: sin el teclado del celular). */
+  function place() {
+    if (!open) return;
+    if (!input.isConnected) { close(); return; }
+    const r = input.getBoundingClientRect(), vv = window.visualViewport;
+    const top = vv ? vv.offsetTop : 0, h = vv ? vv.height : window.innerHeight;
+    const left0 = vv ? vv.offsetLeft : 0, w = vv ? vv.width : window.innerWidth;
+    const bottom = top + h, gap = 4, margin = 8;
+    if (r.width === 0 || r.bottom < top || r.top > bottom) { list.style.visibility = 'hidden'; return; }    // el campo salió de la vista
+    list.style.visibility = '';
+    let width = Math.max(r.width, o.minWidth);
+    width = Math.max(120, Math.min(width, o.maxWidth, w - 2 * margin));
+    let x = Math.min(r.left, left0 + w - margin - width);
+    x = Math.max(x, left0 + margin);
+    list.style.left = Math.round(x) + 'px'; list.style.width = Math.round(width) + 'px';
+    list.style.maxHeight = 'none';
+    const natural = list.scrollHeight + 2;
+    const below = bottom - r.bottom - gap - margin, above = r.top - top - gap - margin;
+    const down = below >= natural || below >= above;
+    const room = Math.max(down ? below : above, 56);
+    const hgt = Math.min(natural, room);
+    list.style.maxHeight = Math.floor(hgt) + 'px';
+    list.style.top = Math.round(down ? r.bottom + gap : r.top - gap - hgt) + 'px';
+    list.classList.toggle('sg-up', !down);
+  }
+  function show() {
+    if (!list.isConnected) document.body.append(list);
+    list.hidden = false;
+    if (!open) { open = true; listen(true); }
+    input.setAttribute('aria-expanded', 'true');
+    place();
+  }
+  function close() {
+    clearTimeout(blurT);
+    if (raf) { cancelAnimationFrame(raf); raf = 0; }
+    if (open) listen(false);
+    open = false; active = -1; items = [];
+    list.hidden = true;
+    input.setAttribute('aria-expanded', 'false');
+    input.removeAttribute('aria-activedescendant');
+  }
+  function update() {
+    if (dead || quiet) return;
+    if (!input.isConnected || document.activeElement !== input) { close(); return; }
+    typed = input.value;
+    let res = [];
+    try { res = o.source(typed) || []; } catch (e) { console.warn('[sugerencias]', e); }
+    res = res.filter((t) => typeof t === 'string' && t).slice(0, o.limit);
+    if (!res.length) { close(); return; }
+    items = res; active = -1;
+    render(); show();
+  }
+  function pick(i, how) {
+    const t = items[i];
+    if (t == null) return;
+    close();
+    quiet = true;                                                       // lo que se escriba ahora no vuelve a abrir la lista
+    try {
+      if (o.onPick) o.onPick(t, how);
+      else {
+        input.value = t;
+        try { input.setSelectionRange(t.length, t.length); } catch (e) { /* tipos sin selección */ }
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+    } finally { quiet = false; }
+  }
+  function onKey(e) {
+    if (dead || !open || e.isComposing || e.keyCode === 229) return false;
+    const k = e.key;
+    if (k === 'ArrowDown') { e.preventDefault(); setActive(active + 1 >= items.length ? 0 : active + 1); return true; }
+    if (k === 'ArrowUp') { e.preventDefault(); setActive(active <= 0 ? items.length - 1 : active - 1); return true; }
+    if (k === 'Escape') { e.preventDefault(); close(); return true; }
+    if ((k === 'Enter' || k === 'Tab') && active >= 0) { e.preventDefault(); pick(active, k === 'Enter' ? 'enter' : (e.shiftKey ? 'shift-tab' : 'tab')); return true; }
+    if (k === 'Enter' || k === 'Tab' || k === 'ArrowLeft' || k === 'ArrowRight' || k === 'PageUp' || k === 'PageDown') close();
+    return false;
+  }
+  function destroy() {
+    if (dead) return;
+    close(); dead = true;
+    input.removeEventListener('input', onInput);
+    input.removeEventListener('blur', onBlur);
+    input.removeEventListener('focus', onFocus);
+    for (const a of ['role', 'aria-autocomplete', 'aria-expanded', 'aria-controls', 'aria-activedescendant']) input.removeAttribute(a);
+    list.remove();
+  }
+  return { onKey, update, close, destroy, isOpen: () => open, get items() { return items.slice(); }, list };
+}

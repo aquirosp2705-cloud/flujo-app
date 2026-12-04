@@ -933,6 +933,7 @@ export class SheetGrid {
     ed.value = text; this.bar.value = text; this._paintRefs(text);
     ed.focus({ preventScroll: true });
     const n = text.length; ed.setSelectionRange(n, n);
+    if (initial && this._sgEd) this._sgEd.update();         // v52: texto que llegó sin tecla (dictado, teclado del celular): ya sugiere
   }
   _onEdKey(e) {
     if (!this.edit) return;

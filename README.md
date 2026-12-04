@@ -188,6 +188,8 @@ la abre, prueba la conexión, la guarda en el dispositivo y baja los datos. No i
 - **Cuándo no sale:** con números, fechas o fórmulas (lo que empieza con = + −) ni en columnas sin textos.
 - **En los formularios de la tarjeta** (Movimientos) la categoría, el detalle y el concepto usan la misma lista. Antes era la
   lista del navegador, que no se veía igual en todos los equipos. El detalle muestra primero lo usado con la categoría escrita.
+- **Modo oscuro:** con el teléfono en modo oscuro, la barra donde se escribe en la hoja (y el cuadro de la celda) era gris
+  oscuro con letra casi negra y no se leía lo escrito. Ahora es blanca con letra oscura, como la hoja.
 - Para desarrolladores: `js/suggest.js` (índice y orden de las sugerencias, sin DOM; y la lista flotante). Se carga aparte:
   si no cargara, la hoja y los formularios funcionan igual, sin la lista.
 

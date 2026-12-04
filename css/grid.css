@@ -1,5 +1,5 @@
 /* grid.css — estilos de la cuadrícula (siempre en tema claro para respetar los colores del Excel original) */
-.fxg { display: flex; flex-direction: column; height: 100%; min-height: 0; background: #fff; color: #111; --rh: 46px; --ch: 22px; --rowh: 22px; --fxz: 1;
+.fxg { display: flex; flex-direction: column; height: 100%; min-height: 0; background: #fff; color: #111; color-scheme: light; --rh: 46px; --ch: 22px; --rowh: 22px; --fxz: 1;
   font: 13px/1.2 system-ui, "Segoe UI", Roboto, Arial, sans-serif; -webkit-tap-highlight-color: transparent; }
 .fxg * { box-sizing: border-box; }
 .fxg-tools { display: flex; align-items: center; gap: 4px; padding: 4px 6px; overflow-x: auto; white-space: nowrap; background: #f4f6f7; border-bottom: 1px solid #d8dcdf; scrollbar-width: thin; }
@@ -89,3 +89,5 @@
 .fxg-pal.fxg-nfm { min-width: 270px; max-height: calc(100vh - 20px); overflow-y: auto; }
 .fxg-pal.fxg-nfm button { justify-content: space-between; }
 .fxg-nfs { color: #6b7b7f; font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* v52: color-scheme light en .fxg: con el teléfono en modo oscuro, la barra de fórmulas y el cuadro de la celda eran gris oscuro
+ * con letra casi negra (no se leía lo que se escribía). La hoja siempre es clara, sus campos también. */

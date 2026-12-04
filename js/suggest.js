@@ -298,7 +298,8 @@ export function attachSuggest(input, opts = {}) {
       }
     }
     // escondida si el campo no se ve o casi no se ve (arriba/abajo o a los lados: la hoja se desplazó en cualquier sentido)
-    setOff(r.width === 0 || vr - vl < Math.min(r.width / 2, 24) || vb - vt < Math.min(r.height / 2, 12));
+    // (de alto, la mitad del campo, hasta 24 px: en un campo de formulario la línea escrita va al medio; la celda de la hoja pide 11 px)
+    setOff(r.width === 0 || vr - vl < Math.min(r.width / 2, 24) || vb - vt < Math.min(r.height / 2, 24));
     if (off) return;                                                    // la lista no queda suelta encima de otra cosa
     let width = Math.max(r.width, o.minWidth);
     width = Math.max(120, Math.min(width, o.maxWidth, w - 2 * margin));

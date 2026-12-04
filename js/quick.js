@@ -1100,7 +1100,7 @@ export function mountForm(host, ctx, formId) {
   /**
    * v54: elegida una sugerencia: se escribe en el campo (como si se tecleara). Con un toque se sigue en el mismo campo; Enter y Tab pasan
    * al campo siguiente, el mismo al que pasa Enter (antes Tab caía en el botón «Detalle» y lo que se escribía después se perdía); Mayús+Tab
-   * vuelve al anterior. Escribirla puede rehacer los campos (p. ej. «pago» en la cuenta agrega la casilla): se busca el campo de nuevo.
+   * vuelve al control anterior. Escribirla puede rehacer los campos (p. ej. «pago» en la cuenta agrega la casilla): se busca el campo de nuevo.
    */
   function pickSuggestion(key, t, how) {
     const inp = els.inputs[key];
@@ -1109,9 +1109,16 @@ export function mountForm(host, ctx, formId) {
     try { inp.setSelectionRange(t.length, t.length); } catch (e) { /* tipos sin selección */ }
     inp.dispatchEvent(new Event('input', { bubbles: true }));
     if (how === 'click') return;
-    const all = nextFields(), i = all.indexOf(els.inputs[key]);
-    if (how === 'shift-tab') { if (i > 0) all[i - 1].focus(); }
-    else (all[i + 1] || els.save).focus();
+    const cur = els.inputs[key];
+    if (how === 'shift-tab') {                                         // como Mayús+Tab sin la lista: al control anterior, sea cual sea
+      const f = [...root.querySelectorAll('input, button, select, textarea, [tabindex]')]
+        .filter((n) => !n.disabled && n.tabIndex >= 0 && n.getClientRects().length && getComputedStyle(n).visibility !== 'hidden');
+      const j = f.indexOf(cur);
+      if (j > 0) f[j - 1].focus();
+      return;
+    }
+    const all = nextFields(), i = all.indexOf(cur);
+    (all[i + 1] || els.save).focus();
   }
   /** v52: sugerencias de un campo: lo ya escrito en esa columna de la hoja (índice perezoso, uno por preparación). */
   function suggestFor(kind, q) {
@@ -1204,17 +1211,19 @@ export function mountForm(host, ctx, formId) {
 
   /* ----- selector de póliza ----- */
   function renderPicker() {
+    const a = document.activeElement, fr = a && els.picker.contains(a) && a.dataset ? a.dataset.row : undefined;   // v54: el foco vuelve al mismo botón
     els.picker.replaceChildren();
     if (!spec.picker || !S.prep.policies) return;
     const sel = Number(S.values.row);
     const ul = el('ul', { class: 'qk-pol', role: 'list' });
     for (const p of S.prep.policies) {
       const on = p.row === sel;
-      ul.append(el('li', {}, el('button', { type: 'button', class: 'qk-pol-item' + (on ? ' on' : ''), 'aria-pressed': on ? 'true' : 'false', onclick: () => selectPolicy(p.row) },
+      ul.append(el('li', {}, el('button', { type: 'button', class: 'qk-pol-item' + (on ? ' on' : ''), 'aria-pressed': on ? 'true' : 'false', 'data-row': String(p.row), onclick: () => selectPolicy(p.row) },
         el('span', { class: 'qk-pol-main' }, el('b', { text: [p.bank, p.dest].filter(Boolean).join(' · ') || 'Póliza de la fila ' + p.rowNumber }), el('small', { text: money(p.amount) + ' · ' + round2(p.rate * 100) + '% · ' + p.days + ' días' })),
         el('span', { class: 'qk-badge qk-lv-' + p.level, text: polBadge(p) }))));
     }
     els.picker.append(el('h3', { class: 'qk-sub', text: '¿Qué póliza renuevas?' }), ul);
+    if (fr !== undefined) { const b = [...ul.querySelectorAll('.qk-pol-item')].find((x) => x.dataset.row === fr); if (b) b.focus(); }
   }
   function selectPolicy(row) {
     S.values.row = row;

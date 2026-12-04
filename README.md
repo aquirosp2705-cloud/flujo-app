@@ -175,6 +175,33 @@ la abre, prueba la conexión, la guarda en el dispositivo y baja los datos. No i
   ventana y el Excel, celular y pantalla ancha). `close-test.html` y `dashboard-test.html` montan el Resumen con
   `closeSummary: false` (no abren la ventana del resumen al cerrar).
 
+## Arreglos de las sugerencias (v54)
+
+- **Doble clic o doble toque en una sugerencia:** el segundo clic ya no cae en la celda que queda debajo de la lista. Antes
+  la abría, y lo que se escribía después cambiaba otra fila.
+- **Copiar, pegar y rellenar (Ctrl+D) una celda de texto** que la hoja guarda como texto (por ejemplo «Verdadero» o un número
+  con ceros a la izquierda): la copia sigue siendo texto. Antes quedaba como la fórmula ="…".
+- **Volver a escribir lo mismo:** si una celda tiene como texto algo que escrito sería una fecha o un número (por ejemplo
+  «nov-26» o «45.30», que vinieron así del Excel) y lo escribes otra vez igual, ahora queda como fecha o número. Antes no
+  cambiaba, porque era lo mismo. Si de verdad es lo mismo, no se agrega un paso a Deshacer.
+- **Mover la hoja hacia los lados con la lista abierta:** la lista se esconde cuando ya casi no se ve la celda y no se sale
+  de la parte visible de la hoja. Antes podía quedar encima de los números de fila o del menú de la izquierda, y un clic ahí
+  escribía en la celda escondida.
+- **Celular acostado:** si el campo queda detrás de la barra de Guardar, la lista se esconde, y vuelve cuando el campo se ve.
+  Antes quedaba encima de otros botones, y un toque escribía en el campo tapado.
+- **Lista hacia arriba** en computadoras con barras de desplazamiento visibles: ya no queda separada de la celda.
+- **Lectores de pantalla:** mientras la lista está escondida, el campo ya no la anuncia como abierta.
+- **Formularios:**
+  - Tab con una sugerencia marcada la escribe y pasa al campo siguiente, el mismo al que pasa Enter. Antes caía en un botón
+    de opciones («Detalle» / «Saldo diferido») y lo que se escribía después se perdía. Mayús+Tab la escribe y vuelve al
+    control anterior.
+  - Los botones de opciones y la lista de pólizas no pierden el foco al usarlos con Espacio o Enter: el siguiente Tab sigue
+    desde ahí (antes volvía al principio del formulario).
+  - Cuenta de ahorros: si marcaste «También registrar este pago en la tarjeta» y luego cambias el concepto y ya no dice
+    «pago», la casilla se va y tampoco se registra el pago en la tarjeta. Antes se registraba aunque la casilla no se viera.
+- Para desarrolladores: `attachSuggest` acepta `obstruct` (barras fijas que pueden tapar el campo); `copyPaste` del motor
+  copia también la marca de texto de cada celda.
+
 ## Meses en la hoja (v53)
 
 - En una columna de meses (las fechas que se ven como «nov-26»), al escribir la primera letra sale la lista de meses con su

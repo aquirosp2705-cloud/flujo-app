@@ -175,6 +175,20 @@ la abre, prueba la conexión, la guarda en el dispositivo y baja los datos. No i
   ventana y el Excel, celular y pantalla ancha). `close-test.html` y `dashboard-test.html` montan el Resumen con
   `closeSummary: false` (no abren la ventana del resumen al cerrar).
 
+## Meses en la hoja (v53)
+
+- En una columna de meses (las fechas que se ven como «nov-26»), al escribir la primera letra sale la lista de meses con su
+  año, desde ene-26 hasta el año que viene: «n» → nov-26, nov-27; «m» → mar-26, may-26, mar-27, may-27.
+- Sale marcado el más cercano a hoy (en diciembre de 2026: «n» → nov-26, «e» → ene-27, «d» → dic-26), así que basta la primera
+  letra y Enter. Con ↓ ↑ se elige otro; tocarlo también sirve. Queda la fecha de ese mes, igual que si se escribiera «nov-26»
+  completo. Esc cierra la lista y Enter guarda lo escrito, como antes.
+- Vale el mes abreviado o completo («nov», «noviembre») y las formas que ya entiende la hoja («sept», «set», «mzo», «myo»).
+  Para acortar la lista se puede seguir con el año: «nov 27». Escrito completo («nov 27») ya es una fecha y no hace falta la lista.
+- Una columna es de meses si la mayoría de lo escrito arriba (las 12 celdas con algo más cercanas) son meses: fechas con formato
+  de mes y año, o textos que escritos serían un mes («nov26», «nov-26»; así quedaron algunos al pasar del Excel). Si arriba no
+  hay nada, cuenta el formato de la propia celda. En las demás columnas siguen saliendo los textos ya usados (v52); si lo escrito
+  no es un mes («Pago»), también.
+
 ## Sugerencias al escribir (v52)
 
 - **En la hoja:** al escribir texto en una celda sale una lista con lo que ya escribiste en esa columna y empieza con esas

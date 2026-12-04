@@ -11,11 +11,17 @@
  *                                           así y, desde 3 letras, los que lo contienen. Dentro de cada grupo, primero los usados con el
  *                                           mismo contexto y después los más usados y recientes. No repite lo que ya está escrito tal cual.
  *   matchRange(texto, escrito)              [inicio, fin) de lo escrito dentro del texto (para resaltarlo en negrita), o null.
+ *   matchMonths(escrito, {from, to, limit}) v53: meses con año para una columna de meses: «n» → [«nov-26», «nov-27»], de `from` (2026)
+ *                                           a `to` (el año que viene), en orden. Vale el mes abreviado o completo y sus variantes
+ *                                           («sept», «set», «mzo», «myo») y, después, el año: «nov 2», «nov-202». [] si no es un mes.
+ *   isMonthYearFormat(nf)                   v53: el formato de número muestra mes y año, sin día ni hora («mmm-yy»).
+ *   closestMonth(meses, hoy)                v53: índice del mes («nov-26») más cercano a hoy (si empatan, el anterior); -1 si no hay.
  *
  * Interfaz:
- *   attachSuggest(input, { source(escrito) -> [texto], onPick(texto, how), label, limit, minWidth, maxWidth })
+ *   attachSuggest(input, { source(escrito) -> [texto], onPick(texto, how), preselect(textos, escrito) -> índice, label, limit, minWidth, maxWidth })
  *     -> { onKey(e), update(), close(), isOpen(), destroy() }
  *   - La lista se abre al ESCRIBIR (evento input), nunca solo por enfocar el campo.
+ *   - preselect (opcional): qué opción sale ya marcada (Enter la usa). Sin él, ninguna: Enter deja lo escrito.
  *   - Es flotante (position: fixed, dentro de <body>): no la recorta ningún contenedor con desplazamiento. Va debajo del campo, o encima
  *     si abajo no cabe (el teclado del celular tapa la mitad de abajo: se mide con visualViewport).
  *   - Tocar o pulsar una sugerencia NO quita el foco del campo (mousedown sin acción por omisión): el teclado sigue abierto.
@@ -108,11 +114,55 @@ export function matchRange(text, typed) {
   return [at[k], end];
 }
 
+/* ===================================================================== v53: meses */
+// mes abreviado (como se ve en la hoja), completo y las variantes que también entiende la hoja al teclear (format.js)
+const MONTHS = [['ene', 'enero'], ['feb', 'febrero'], ['mar', 'marzo', 'mzo'], ['abr', 'abril'], ['may', 'mayo', 'myo'], ['jun', 'junio'],
+  ['jul', 'julio'], ['ago', 'agosto'], ['sep', 'septiembre', 'setiembre'], ['oct', 'octubre'], ['nov', 'noviembre'], ['dic', 'diciembre']];
+export const MONTHS_FROM = 2026;                                        // la lista de meses empieza en ene-26
+
+/** Meses con año para lo escrito (ver arriba). */
+export function matchMonths(typed, { from = MONTHS_FROM, to = new Date().getFullYear() + 1, limit = 24 } = {}) {
+  const t = String(typed ?? '').normalize('NFD').replace(MARKS, '').toLowerCase().trim();
+  const m = /^([a-z]+)\.?\s*(?:[-\/]\s*)?(\d{0,4})$/.exec(t);          // letras del mes y, si ya se escribió, el principio del año
+  if (!m) return [];
+  const L = m[1], D = m[2];
+  const hit = [];
+  MONTHS.forEach((names, i) => { if (names.some((n) => n.startsWith(L))) hit.push(i); });
+  if (!hit.length) return [];
+  const out = [];
+  for (let y = from; y <= to; y++) {
+    const yy = String(y).slice(-2), yyyy = String(y);
+    if (D && !yy.startsWith(D) && !yyyy.startsWith(D)) continue;
+    for (const i of hit) out.push(MONTHS[i][0] + '-' + yy);
+  }
+  return out.slice(0, Math.max(0, limit));
+}
+
+/** Índice del mes («nov-26») de `labels` más cercano a `today`; si dos quedan a la misma distancia, el anterior. -1 si ninguno es un mes. */
+export function closestMonth(labels, today = new Date()) {
+  const now = today.getFullYear() * 12 + today.getMonth();
+  let best = -1, bd = Infinity;
+  (labels || []).forEach((t, i) => {
+    const m = /^([a-z]{3})-(\d{2})$/.exec(String(t));
+    const mi = m ? MONTHS.findIndex((n) => n[0] === m[1]) : -1;
+    if (mi < 0) return;
+    const v = (2000 + Number(m[2])) * 12 + mi, d = Math.abs(v - now) + (v > now ? 0.5 : 0);
+    if (d < bd) { bd = d; best = i; }
+  });
+  return best;
+}
+
+/** El formato muestra mes y año, sin día ni hora: «mmm-yy», «[$-C0A]mmm\-yy;@», «mmmm yyyy», «mm/yyyy». */
+export function isMonthYearFormat(nf) {
+  const t = String(nf || '').replace(/"[^"]*"/g, '').replace(/\[[^\]]*\]/g, '').replace(/\\./g, '').replace(/;.*$/, '');
+  return /m/i.test(t) && /y/i.test(t) && !/[dhs]/i.test(t);
+}
+
 /* ===================================================================== interfaz */
 let SEQ = 0;
 
 export function attachSuggest(input, opts = {}) {
-  const o = Object.assign({ source: () => [], onPick: null, label: 'Sugerencias: lo que ya usaste', limit: 6, minWidth: 180, maxWidth: 480 }, opts);
+  const o = Object.assign({ source: () => [], onPick: null, preselect: null, label: 'Sugerencias: lo que ya usaste', limit: 6, minWidth: 180, maxWidth: 480 }, opts);
   const id = 'sg-' + (++SEQ);
   const list = document.createElement('ul');
   list.className = 'sg-list'; list.id = id; list.hidden = true;
@@ -246,6 +296,11 @@ export function attachSuggest(input, opts = {}) {
     items = res; active = -1; input.removeAttribute('aria-activedescendant');      // lo marcado antes ya no vale
     render(); show();
     list.scrollTop = 0;                                                 // resultados nuevos: desde el primero (ya visible: escondida no se puede)
+    if (o.preselect) {                                                  // v53: p. ej. el mes más cercano a hoy ya marcado
+      let i = -1;
+      try { i = o.preselect(items.slice(), typed); } catch (e) { console.warn('[sugerencias]', e); }
+      if (Number.isInteger(i) && i >= 0 && i < items.length) setActive(i);
+    }
   }
   function pick(i, how) {
     const t = items[i];

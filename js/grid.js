@@ -190,8 +190,10 @@ export class SheetGrid {
     const sgSetup = this._sgSetup = () => {
       if (this._dead || !SG || this._sgEd || this.opts.readOnly) return;      // solo lectura (visor del archivo): sin lista
       const label = 'Lo que ya usaste en esta columna';
-      this._sgEd = SG.attachSuggest(this.ed, { source: (t) => this._suggestFor(t, 'ed'), onPick: (t, how) => this._pickSuggestion(t, how, 'ed'), label, minWidth: 200, maxWidth: 360 });
-      this._sgBar = SG.attachSuggest(this.bar, { source: (t) => this._suggestFor(t, 'bar'), onPick: (t, how) => this._pickSuggestion(t, how, 'bar'), label, minWidth: 200, maxWidth: 520 });
+      // v53: en una columna de meses sale marcado el mes más cercano a hoy (Enter lo usa); con textos, ninguno
+      const preselect = (items) => (this._sgMonths && SG.closestMonth && items.every((t) => this._sgMonths.has(t)) ? SG.closestMonth(items) : -1);
+      this._sgEd = SG.attachSuggest(this.ed, { source: (t) => this._suggestFor(t, 'ed'), onPick: (t, how) => this._pickSuggestion(t, how, 'ed'), label, preselect, limit: 12, minWidth: 200, maxWidth: 360 });
+      this._sgBar = SG.attachSuggest(this.bar, { source: (t) => this._suggestFor(t, 'bar'), onPick: (t, how) => this._pickSuggestion(t, how, 'bar'), label, preselect, limit: 12, minWidth: 200, maxWidth: 520 });
     };
     if (SG) sgSetup(); else SG_READY.then(sgSetup);
   }
@@ -214,6 +216,11 @@ export class SheetGrid {
     const at = this._sgTarget(which);
     if (!at) return [];
     this._sgCell = { sid: this.sid, r: at.r, c: at.c };
+    this._sgMonths = null;
+    if (SG.matchMonths && this._isMonthCol(at.r, at.c)) {    // v53: columna de meses: «n» → nov-26, nov-27 (desde ene-26 hasta el año que viene)
+      const ms = SG.matchMonths(s, { from: SG.MONTHS_FROM || 2026, to: new Date().getFullYear() + 1 });
+      if (ms.length) { this._sgMonths = new Set(ms); return ms; }
+    }
     const hist = this._colHistory(at.r, at.c);
     if (!hist) return [];
     return SG.matchHistory(hist, s, { limit: 6, ctx: this._leftText(at.r, at.c) });
@@ -223,6 +230,32 @@ export class SheetGrid {
     if (c < 1) return '';
     const v = this.eng.raw(this.sid, r, c - 1);
     return typeof v === 'string' && v[0] !== '=' ? v : '';
+  }
+  /**
+   * v53: ¿la columna c es de meses («nov-26»)? Sí, si la mayoría de lo escrito arriba (hasta 12 celdas con algo, en 400 filas) son meses:
+   * fechas con formato de mes y año, o textos que tecleados serían un mes («nov26», «nov-26»: así quedaron algunos al pasar de Excel).
+   * Si arriba no hay nada, decide el formato de la propia celda.
+   */
+  _isMonthCol(r, c) {
+    if (!SG || !SG.isMonthYearFormat) return false;
+    const key = this.sid + ':' + r + ':' + c;
+    if (this._sgMonthCol && this._sgMonthCol.key === key) return this._sgMonthCol.v;
+    const eng = this.eng, sid = this.sid, sh = this.sh, isMY = (k) => SG.isMonthYearFormat((eng.styles[sh.styleAt(k, c)] || EMPTY).nf);
+    let seen = 0, months = 0;
+    try {
+      for (let k = r - 1; k >= 0 && k >= r - 400 && seen < 12; k--) {
+        const x = eng.raw(sid, k, c);
+        if (x === null || x === undefined || x === '') continue;
+        const v = typeof x === 'string' && x[0] === '=' ? eng.value(sid, k, c) : x;     // fórmula: cuenta lo que muestra
+        if (v === null || v === undefined || v === '') continue;
+        seen++;
+        if (typeof v === 'number') { if (isMY(k)) months++; }
+        else if (typeof v === 'string') { const p = parseInput(v, EMPTY); if (typeof p.raw === 'number' && SG.isMonthYearFormat(p.nf)) months++; }
+      }
+    } catch (e) { console.warn('[sugerencias]', e); }
+    const v = seen ? months * 2 > seen : isMY(r);
+    this._sgMonthCol = { key, v };
+    return v;
   }
   /** Textos escritos en la columna c (no fórmulas), de la fila más cercana hacia arriba a la más lejana; luego los de abajo. */
   _colHistory(r, c) {
@@ -252,15 +285,17 @@ export class SheetGrid {
   /** Elegida una sugerencia: se escribe en la celda. Tocarla o hacer clic deja la celda elegida; Enter baja (Mayús+Enter sube) y Tab pasa a la derecha. */
   _pickSuggestion(text, how, which) {
     const move = how === 'enter' ? { dr: 1, dc: 0 } : how === 'shift-enter' ? { dr: -1, dc: 0 } : how === 'tab' ? { dr: 0, dc: 1 } : how === 'shift-tab' ? { dr: 0, dc: -1 } : null;
+    const month = !!(this._sgMonths && this._sgMonths.has(text));          // v53: un mes se guarda como fecha, igual que teclear «nov-26»
+    const val = (r, c) => (month ? text : this._asText(text, r, c));
     if (which === 'ed' && this.edit) {
-      const v = this._asText(text, this.edit.r, this.edit.c);
+      const v = val(this.edit.r, this.edit.c);
       this.ed.value = v; this.bar.value = v;
       this._commitEdit(move);
       return;
     }
     if (which === 'bar' && this.barEditing && !this.edit && !this.xdraft) {
       const m = this.sh && this.sh.mergeAt(this.anchor.r, this.anchor.c);
-      this.bar.value = this._asText(text, m ? m.r0 : this.anchor.r, m ? m.c0 : this.anchor.c); this.barDirty = true;
+      this.bar.value = val(m ? m.r0 : this.anchor.r, m ? m.c0 : this.anchor.c); this.barDirty = true;
       this._commitBar();
       this._focusKb();                                       // cierra el teclado del celular; la barra vuelve a mostrar la celda
       this.barEditing = false; this._updateBar(); this._paintRefs('');
@@ -269,7 +304,7 @@ export class SheetGrid {
     }
     // el navegador ya había cerrado la edición (el foco salió antes del toque): se escribe en la celda donde se estaba escribiendo
     const at = this._sgCell;
-    if (at && at.sid === this.sid && this.sh && !this.opts.readOnly) { this._applyText(at.r, at.c, this._asText(text, at.r, at.c)); this._updateBar(); }
+    if (at && at.sid === this.sid && this.sh && !this.opts.readOnly) { this._applyText(at.r, at.c, val(at.r, at.c)); this._updateBar(); }
   }
 
   /** Confirma una edición a medias (celda o barra de fórmulas) antes de salir de la hoja. */
@@ -355,7 +390,7 @@ export class SheetGrid {
   /** Abre una hoja. opts: {r,c} celda a seleccionar · end:true salta al último dato */
   open(sid, o = {}) {
     if (this.edit) this._cancelEdit();
-    this._sgCache = null; this._sgCell = null;
+    this._sgCache = null; this._sgCell = null; this._sgMonthCol = null; this._sgMonths = null;
     this.sid = sid; this.sh = this.eng.sheet(sid);
     this.nodes.forEach(n => n.remove()); this.nodes.clear();
     this.root.classList.toggle('fxg-nogrid', this.sh.gridlines === false);
@@ -367,7 +402,7 @@ export class SheetGrid {
     this._paint(true);
     return this;
   }
-  refresh() { if (!this.sh) return; this._sgCache = null; this._relayoutIfGrown(); this._paint(true); this._updateBar(); this._updateStatus(); }
+  refresh() { if (!this.sh) return; this._sgCache = null; this._sgMonthCol = null; this._relayoutIfGrown(); this._paint(true); this._updateBar(); this._updateStatus(); }
   /**
    * Modo solo lectura (p. ej. el visor del archivo mensual): sin edición, pegado, relleno, borrado ni deshacer; se puede seleccionar,
    * copiar, cambiar el zoom y moverse. La barra de fórmulas pasa a ser de solo lectura (se puede ver y copiar su contenido).
@@ -1038,7 +1073,7 @@ export class SheetGrid {
   }
   /** steps = cuántas operaciones del motor hizo este cambio (rellenar pega fila por fila): Deshacer las revierte todas juntas. */
   _afterChange(changes, { fromUndo = false, steps = 1, dirty = null } = {}) {
-    this._sgCache = null;                                    // v52: lo escrito cuenta para las próximas sugerencias
+    this._sgCache = null; this._sgMonthCol = null;           // v52: lo escrito cuenta para las próximas sugerencias
     if (!fromUndo) { this._pushHist({ hf: true, steps, dirty }); this._redoN = []; }   // v45: dirty = hojas que tocó un «mover» (para guardarlas también al deshacer)
     this._relayoutIfGrown();
     this._paint(true); this._paintSel(); this._updateBar(); this._updateStatus();

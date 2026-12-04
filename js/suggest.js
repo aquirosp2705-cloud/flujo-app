@@ -1,7 +1,8 @@
 /* suggest.js — v52: sugerencias mientras escribes («lo que ya usaste»), como el autocompletar de Excel.
  *
  * Datos (sin DOM, se prueban en Node):
- *   normKey(texto)                          clave sin tildes, mayúsculas ni signos: «Gasolina/Carro» -> «gasolina carro»
+ *   normKey(texto)                          clave sin tildes, mayúsculas ni signos: «Gasolina/Carro» -> «gasolina carro»;
+ *                                           el apóstrofo no separa palabras: «Domino's» -> «dominos»
  *   buildHistory(entradas, {recent})        índice de lo usado. entradas = [{ text, ctx }] (o textos) de la MÁS RECIENTE a la más vieja;
  *                                           ctx = contexto opcional de ese uso (p. ej. la categoría de la misma fila).
  *                                           Las escrituras que solo cambian en tildes o mayúsculas son UNA sugerencia, con la escritura más usada.
@@ -18,17 +19,21 @@
  *   - Es flotante (position: fixed, dentro de <body>): no la recorta ningún contenedor con desplazamiento. Va debajo del campo, o encima
  *     si abajo no cabe (el teclado del celular tapa la mitad de abajo: se mide con visualViewport).
  *   - Tocar o pulsar una sugerencia NO quita el foco del campo (mousedown sin acción por omisión): el teclado sigue abierto.
+ *   - Si el campo sale de la vista (se desplazó la hoja o el formulario que lo contiene), la lista se esconde y no toma teclas;
+ *     vuelve al regresar el campo. La lista misma se puede desplazar (con el dedo, la rueda o las flechas).
  *   - Teclado: el dueño del campo llama onKey(e) al principio de su propio keydown; devuelve true si la tecla era para la lista
  *     (↑ ↓ eligen, Enter/Tab usan la marcada, Esc cierra). Sin una sugerencia marcada, Enter y Tab siguen haciendo lo de siempre.
- *   - how = 'click' | 'enter' | 'tab' | 'shift-tab'. Sin onPick, se escribe el texto en el campo y se avisa con un evento input.
+ *   - how = 'click' | 'enter' | 'shift-enter' | 'tab' | 'shift-tab'. Sin onPick, se escribe el texto en el campo y se avisa con un
+ *     evento input; con Tab, además, el navegador pasa al campo siguiente (o al anterior con Mayús), como sin la lista.
  */
 
 const MARKS = /[̀-ͯ]/g;
 const LETTER = /[a-z]/;
+const APOS = /['‘’`´ʼ]/g;                                 // apóstrofos: «Domino's» se busca también como «dominos»
 
-/** Clave para comparar: sin tildes ni mayúsculas, y cualquier signo o espacio repetido cuenta como UN espacio. */
+/** Clave para comparar: sin tildes, mayúsculas ni apóstrofos, y cualquier otro signo o espacio repetido cuenta como UN espacio. */
 export function normKey(t) {
-  return String(t ?? '').normalize('NFD').replace(MARKS, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  return String(t ?? '').normalize('NFD').replace(MARKS, '').replace(APOS, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 }
 
 const clean = (t) => String(t ?? '').replace(/\s+/g, ' ').trim();
@@ -90,7 +95,7 @@ export function matchRange(text, typed) {
   let norm = '';
   const at = [];                                                        // at[i] = índice en `s` del carácter que dio norm[i]
   for (let i = 0; i < s.length; i++) {
-    let n = s[i].normalize('NFD').replace(MARKS, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ');
+    let n = s[i].normalize('NFD').replace(MARKS, '').replace(APOS, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ');
     if (n === ' ' && (norm === '' || norm[norm.length - 1] === ' ')) continue;      // espacios al inicio o repetidos: uno solo
     for (const ch of n) { norm += ch; at.push(i); }
   }
@@ -113,6 +118,7 @@ export function attachSuggest(input, opts = {}) {
   list.className = 'sg-list'; list.id = id; list.hidden = true;
   list.setAttribute('role', 'listbox'); list.setAttribute('aria-label', o.label);
   let items = [], active = -1, open = false, dead = false, quiet = false, raf = 0, blurT = 0, typed = '';
+  let off = false, clips = null;                                        // off: escondida porque el campo no se ve; clips: contenedores que lo recortan
 
   input.setAttribute('role', 'combobox');
   input.setAttribute('aria-autocomplete', 'list');
@@ -130,10 +136,11 @@ export function attachSuggest(input, opts = {}) {
     const li = e.target && e.target.closest ? e.target.closest('.sg-opt') : null;
     if (!li || !list.contains(li)) return;
     e.preventDefault();
+    if (off) return;                                                    // escondida (el campo no se ve): no escribe nada
     pick(Number(li.dataset.i), 'click');
   });
 
-  const onWin = () => schedule();
+  const onWin = (e) => { if (!e || e.target !== list) schedule(); };    // el desplazamiento de la lista misma no la recoloca (volvía arriba)
   const onFocusIn = (e) => { if (e.target !== input && !list.contains(e.target)) close(); };
   function listen(on) {
     const f = on ? 'addEventListener' : 'removeEventListener', vv = window.visualViewport;
@@ -164,11 +171,23 @@ export function attachSuggest(input, opts = {}) {
     if (i >= 0 && kids[i]) {
       input.setAttribute('aria-activedescendant', kids[i].id);
       const li = kids[i];
-      if (li.offsetTop < list.scrollTop) list.scrollTop = li.offsetTop;
+      if (i === 0) list.scrollTop = 0;                                  // la primera y la última, con el margen de la lista
+      else if (i === kids.length - 1) list.scrollTop = list.scrollHeight;
+      else if (li.offsetTop < list.scrollTop) list.scrollTop = li.offsetTop;
       else if (li.offsetTop + li.offsetHeight > list.scrollTop + list.clientHeight) list.scrollTop = li.offsetTop + li.offsetHeight - list.clientHeight;
     } else input.removeAttribute('aria-activedescendant');
   }
   function schedule() { if (!open || raf) return; raf = requestAnimationFrame(() => { raf = 0; place(); }); }
+  /** Contenedores que recortan al campo (la hoja, el formulario: overflow distinto de visible). Se buscan una vez por apertura. */
+  function clippers() {
+    if (clips) return clips;
+    clips = [];
+    for (let p = input.parentElement; p && p !== document.body && p !== document.documentElement; p = p.parentElement) {
+      const cs = getComputedStyle(p);
+      if (cs.overflowX !== 'visible' || cs.overflowY !== 'visible') clips.push(p);
+    }
+    return clips;
+  }
   /** Debajo del campo o encima si abajo no cabe; siempre dentro de lo que se ve (visualViewport: sin el teclado del celular). */
   function place() {
     if (!open) return;
@@ -177,15 +196,21 @@ export function attachSuggest(input, opts = {}) {
     const top = vv ? vv.offsetTop : 0, h = vv ? vv.height : window.innerHeight;
     const left0 = vv ? vv.offsetLeft : 0, w = vv ? vv.width : window.innerWidth;
     const bottom = top + h, gap = 4, margin = 8;
-    if (r.width === 0 || r.bottom < top || r.top > bottom) { list.style.visibility = 'hidden'; return; }    // el campo salió de la vista
+    // parte del campo que se ve: dentro de la pantalla y de cada contenedor que lo recorta
+    let vt = Math.max(r.top, top), vb = Math.min(r.bottom, bottom), vl = Math.max(r.left, left0), vr = Math.min(r.right, left0 + w);
+    for (const p of clippers()) {
+      const q = p.getBoundingClientRect(), t0 = q.top + p.clientTop, l0 = q.left + p.clientLeft;
+      vt = Math.max(vt, t0); vb = Math.min(vb, t0 + p.clientHeight); vl = Math.max(vl, l0); vr = Math.min(vr, l0 + p.clientWidth);
+    }
+    off = r.width === 0 || vr - vl < 1 || vb - vt < Math.min(r.height / 2, 12);
+    if (off) { list.style.visibility = 'hidden'; return; }             // el campo salió de la vista: la lista no queda suelta encima de otra cosa
     list.style.visibility = '';
     let width = Math.max(r.width, o.minWidth);
     width = Math.max(120, Math.min(width, o.maxWidth, w - 2 * margin));
     let x = Math.min(r.left, left0 + w - margin - width);
     x = Math.max(x, left0 + margin);
     list.style.left = Math.round(x) + 'px'; list.style.width = Math.round(width) + 'px';
-    list.style.maxHeight = 'none';
-    const natural = list.scrollHeight + 2;
+    const natural = list.scrollHeight + (list.offsetHeight - list.clientHeight);     // alto completo sin quitar el tope (así no vuelve arriba)
     const below = bottom - r.bottom - gap - margin, above = r.top - top - gap - margin;
     const down = below >= natural || below >= above;
     const room = Math.max(down ? below : above, 56);
@@ -205,7 +230,7 @@ export function attachSuggest(input, opts = {}) {
     clearTimeout(blurT);
     if (raf) { cancelAnimationFrame(raf); raf = 0; }
     if (open) listen(false);
-    open = false; active = -1; items = [];
+    open = false; active = -1; items = []; off = false; clips = null;
     list.hidden = true;
     input.setAttribute('aria-expanded', 'false');
     input.removeAttribute('aria-activedescendant');
@@ -218,8 +243,9 @@ export function attachSuggest(input, opts = {}) {
     try { res = o.source(typed) || []; } catch (e) { console.warn('[sugerencias]', e); }
     res = res.filter((t) => typeof t === 'string' && t).slice(0, o.limit);
     if (!res.length) { close(); return; }
-    items = res; active = -1;
+    items = res; active = -1; input.removeAttribute('aria-activedescendant');      // lo marcado antes ya no vale
     render(); show();
+    list.scrollTop = 0;                                                 // resultados nuevos: desde el primero (ya visible: escondida no se puede)
   }
   function pick(i, how) {
     const t = items[i];
@@ -236,12 +262,17 @@ export function attachSuggest(input, opts = {}) {
     } finally { quiet = false; }
   }
   function onKey(e) {
-    if (dead || !open || e.isComposing || e.keyCode === 229) return false;
+    if (dead || !open || off || e.isComposing || e.keyCode === 229) return false;      // escondida (el campo no se ve): las teclas siguen su camino
     const k = e.key;
     if (k === 'ArrowDown') { e.preventDefault(); setActive(active + 1 >= items.length ? 0 : active + 1); return true; }
     if (k === 'ArrowUp') { e.preventDefault(); setActive(active <= 0 ? items.length - 1 : active - 1); return true; }
     if (k === 'Escape') { e.preventDefault(); close(); return true; }
-    if ((k === 'Enter' || k === 'Tab') && active >= 0) { e.preventDefault(); pick(active, k === 'Enter' ? 'enter' : (e.shiftKey ? 'shift-tab' : 'tab')); return true; }
+    if ((k === 'Enter' || k === 'Tab') && active >= 0) {
+      const how = k === 'Enter' ? (e.shiftKey ? 'shift-enter' : 'enter') : (e.shiftKey ? 'shift-tab' : 'tab');
+      if (k === 'Enter' || o.onPick) e.preventDefault();               // sin onPick, Tab escribe la elegida y el navegador pasa al campo siguiente
+      pick(active, how);
+      return true;
+    }
     if (k === 'Enter' || k === 'Tab' || k === 'ArrowLeft' || k === 'ArrowRight' || k === 'PageUp' || k === 'PageDown') close();
     return false;
   }

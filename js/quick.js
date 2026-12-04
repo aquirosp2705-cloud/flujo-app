@@ -1113,14 +1113,25 @@ export function mountForm(host, ctx, formId) {
   function rerenderFields() {
     const a = document.activeElement, key = a && a.getAttribute ? a.getAttribute('data-key') : null;
     const pos = a && a.selectionStart != null ? [a.selectionStart, a.selectionEnd] : null;
+    const wasOpen = !!(key && els.sg[key] && els.sg[key].isOpen());         // v52: la lista de sugerencias estaba abierta en ese campo
     renderFields();
     const n = key && els.inputs[key];
     if (n && n.focus) { n.focus(); if (pos && n.setSelectionRange) { try { n.setSelectionRange(pos[0], pos[1]); } catch (e) { /* tipos sin selección */ } } }
+    if (wasOpen && els.sg[key]) els.sg[key].update();                       // …y sigue abierta en el campo nuevo (p. ej. al escribir «pago» en la cuenta)
   }
   function setInput(key, v) {
     S.values[key] = v;
     const n = els.inputs[key]; if (!n) return;
     if (n.type === 'checkbox') n.checked = v === true; else if (n.tagName === 'INPUT') n.value = v == null ? '' : String(v);
+  }
+  /** Los campos muestran lo que hay en S.values: tras guardar (S.values vacío) quedan en blanco, listos para el siguiente. */
+  function syncInputs() {
+    for (const [k, n] of Object.entries(els.inputs)) {
+      if (!n || n.tagName !== 'INPUT') continue;
+      const v = S.values[k];
+      if (n.type === 'checkbox') { if (n.checked !== (v === true)) n.checked = v === true; }
+      else { const t = v == null ? '' : String(v); if (n.value !== t) n.value = t; }
+    }
   }
   function applyDefaults(force) {
     const d = spec.defaults(S.prep, S) || {};
@@ -1299,7 +1310,7 @@ export function mountForm(host, ctx, formId) {
     renderBand(); renderPicker();
     const sig = JSON.stringify(spec.fields(S, S.prep).map((f) => [f.key, f.type, f.label, f.unit || '']));
     if (!els.fields.childElementCount || sig !== S.sig) renderFields();
-    else for (const [k, v] of Object.entries(S.values)) { const n = els.inputs[k]; if (n && n.tagName === 'INPUT' && n.type !== 'checkbox' && n.value !== String(v ?? '')) n.value = String(v ?? ''); }
+    else syncInputs();
     updateLive();
     els.save.disabled = S.saving;
     renderPreview();

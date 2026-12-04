@@ -174,7 +174,7 @@ export class SheetGrid {
       }
       if (this._sgBar && this._sgBar.onKey(e)) return;      // v52: teclas para la lista de sugerencias abierta
       if (e.key === 'Enter' || e.key === 'Escape') this._sgClose();
-      if (e.key === 'Enter') { e.preventDefault(); if (!this.barDirty && this._isTextFormulaAt(this.anchor.r, this.anchor.c)) this.barDirty = true; this._commitBar(); this._focusKb(); this._move(1, 0); }
+      if (e.key === 'Enter') { e.preventDefault(); if (!this.barDirty && this._isTextFormulaAt(this.anchor.r, this.anchor.c)) this.barDirty = true; this._commitBar(); this._focusKb(); this._move(e.shiftKey ? -1 : 1, 0); }
       else if (e.key === 'Escape') { e.preventDefault(); this.barDirty = false; this.bar.blur(); this._focusKb(); this._updateBar(); }
     });
     on(this.bar, 'blur', (e) => {
@@ -187,8 +187,8 @@ export class SheetGrid {
     if (this.tools) on(this.tools, 'click', (e) => { const b = e.target.closest('button[data-act]'); if (b) this._tool(b.dataset.act); });
     const more = q('.fxg-more'); if (more) on(more, 'click', () => r.classList.toggle('fxg-tools-open'));
     // v52: lista de lo ya usado en la columna, al escribir en la celda (laptop) o en la barra de fórmulas (celular y tableta)
-    const sgSetup = () => {
-      if (this._dead || !SG || this._sgEd) return;
+    const sgSetup = this._sgSetup = () => {
+      if (this._dead || !SG || this._sgEd || this.opts.readOnly) return;      // solo lectura (visor del archivo): sin lista
       const label = 'Lo que ya usaste en esta columna';
       this._sgEd = SG.attachSuggest(this.ed, { source: (t) => this._suggestFor(t, 'ed'), onPick: (t, how) => this._pickSuggestion(t, how, 'ed'), label, minWidth: 200, maxWidth: 360 });
       this._sgBar = SG.attachSuggest(this.bar, { source: (t) => this._suggestFor(t, 'bar'), onPick: (t, how) => this._pickSuggestion(t, how, 'bar'), label, minWidth: 200, maxWidth: 520 });
@@ -206,10 +206,11 @@ export class SheetGrid {
     const m = this.sh.mergeAt(this.anchor.r, this.anchor.c);
     return m ? { r: m.r0, c: m.c0 } : { r: this.anchor.r, c: this.anchor.c };
   }
-  /** Solo para texto (con al menos una letra): nunca para números, fechas ni fórmulas (= + − al principio). */
+  /** Solo para texto (con al menos una letra): nunca para números, fechas («15 nov», «nov-26»), VERDADERO ni fórmulas (= + − al principio). */
   _suggestFor(text, which) {
     const s = String(text == null ? '' : text), t = s.trimStart();
     if (!SG || !t || '=+-'.includes(t[0]) || !/\p{L}/u.test(t)) return [];
+    if (typeof parseInput(s, EMPTY).raw !== 'string') return [];
     const at = this._sgTarget(which);
     if (!at) return [];
     this._sgCell = { sid: this.sid, r: at.r, c: at.c };
@@ -243,16 +244,23 @@ export class SheetGrid {
     this._sgCache = { key, hist };
     return hist;
   }
-  /** Elegida una sugerencia: se escribe en la celda. Tocarla o hacer clic deja la celda elegida; Enter baja y Tab pasa a la derecha. */
+  /** Lo que se escribe en la celda (r, c) para guardar `text` tal cual, como texto: «nov-26» o «Verdadero» con un apóstrofo delante. */
+  _asText(text, r, c) {
+    const st = (this.sh && this.eng.styles[this.sh.styleAt(r, c)]) || EMPTY;
+    return parseInput(text, st).raw === text ? text : "'" + text;
+  }
+  /** Elegida una sugerencia: se escribe en la celda. Tocarla o hacer clic deja la celda elegida; Enter baja (Mayús+Enter sube) y Tab pasa a la derecha. */
   _pickSuggestion(text, how, which) {
-    const move = how === 'enter' ? { dr: 1, dc: 0 } : how === 'tab' ? { dr: 0, dc: 1 } : how === 'shift-tab' ? { dr: 0, dc: -1 } : null;
+    const move = how === 'enter' ? { dr: 1, dc: 0 } : how === 'shift-enter' ? { dr: -1, dc: 0 } : how === 'tab' ? { dr: 0, dc: 1 } : how === 'shift-tab' ? { dr: 0, dc: -1 } : null;
     if (which === 'ed' && this.edit) {
-      this.ed.value = text; this.bar.value = text;
+      const v = this._asText(text, this.edit.r, this.edit.c);
+      this.ed.value = v; this.bar.value = v;
       this._commitEdit(move);
       return;
     }
     if (which === 'bar' && this.barEditing && !this.edit && !this.xdraft) {
-      this.bar.value = text; this.barDirty = true;
+      const m = this.sh && this.sh.mergeAt(this.anchor.r, this.anchor.c);
+      this.bar.value = this._asText(text, m ? m.r0 : this.anchor.r, m ? m.c0 : this.anchor.c); this.barDirty = true;
       this._commitBar();
       this._focusKb();                                       // cierra el teclado del celular; la barra vuelve a mostrar la celda
       this.barEditing = false; this._updateBar(); this._paintRefs('');
@@ -261,7 +269,7 @@ export class SheetGrid {
     }
     // el navegador ya había cerrado la edición (el foco salió antes del toque): se escribe en la celda donde se estaba escribiendo
     const at = this._sgCell;
-    if (at && at.sid === this.sid && this.sh && !this.opts.readOnly) { this._applyText(at.r, at.c, text); this._updateBar(); }
+    if (at && at.sid === this.sid && this.sh && !this.opts.readOnly) { this._applyText(at.r, at.c, this._asText(text, at.r, at.c)); this._updateBar(); }
   }
 
   /** Confirma una edición a medias (celda o barra de fórmulas) antes de salir de la hoja. */
@@ -369,6 +377,8 @@ export class SheetGrid {
     this.opts.readOnly = ro;
     this.root.classList.toggle('fxg-ro', ro);
     if (this.bar) { this.bar.readOnly = ro; if (ro) this.barDirty = false; }
+    if (ro) { if (this._sgEd) this._sgEd.destroy(); if (this._sgBar) this._sgBar.destroy(); this._sgEd = this._sgBar = null; }   // v52: la barra de solo lectura no es una lista
+    else if (!this._sgEd && this._sgSetup) { if (SG) this._sgSetup(); else SG_READY.then(this._sgSetup); }
     if (this.handle && ro && !COARSE()) this.handle.style.display = 'none';
     if (this.tools) {
       for (const b of this.tools.querySelectorAll('button[data-act]')) {
@@ -791,6 +801,7 @@ export class SheetGrid {
     }
   }
   _onDblClick(e) {
+    if (this.edit && e.target === this.ed) return;           // v52: doble clic dentro del editor = elegir una palabra (antes recargaba la celda y se perdía lo escrito)
     const cell = this._cellAt(e);
     if (cell.onScrollbar || this.opts.readOnly) return;
     if (this.xdraft || this._pointField()) return;           // v37: escribiendo una fórmula, el doble clic no abre otra celda
@@ -910,6 +921,7 @@ export class SheetGrid {
   /* ------------------------------------------------------------------ edición */
   _beginEdit(mode, initial) {
     if (this.opts.readOnly || !this.sh) return;
+    this._sgClose();                                         // v52: la lista era de lo escrito antes
     if (this.xdraft) {                                       // v37: aquí no se edita otra celda: se sigue la fórmula de la otra hoja
       try { this.bar.focus({ preventScroll: true }); const n = this.bar.value.length; this.bar.setSelectionRange(n, n); } catch (e) { /* */ }
       if (initial) { this.bar.value += initial; this.bar.dispatchEvent(new Event('input')); }

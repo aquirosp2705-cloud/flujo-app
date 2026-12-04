@@ -183,11 +183,16 @@ la abre, prueba la conexión, la guarda en el dispositivo y baja los datos. No i
 - No importan tildes ni mayúsculas («res» encuentra «Restaurante»). Si escribiste lo mismo de dos formas, sale la forma más
   usada. Primero sale lo más usado y lo más reciente. Si la columna de la izquierda tiene texto (por ejemplo, el detalle junto
   a la categoría), primero sale lo que usaste junto a ese mismo texto.
-- **Con teclado:** ↓ y ↑ eligen, Enter o Tab usan la elegida (Enter baja, Tab pasa a la derecha) y Esc cierra la lista. Si
-  no eliges ninguna, Enter guarda lo que escribiste, como siempre.
-- **Cuándo no sale:** con números, fechas o fórmulas (lo que empieza con = + −) ni en columnas sin textos.
+- **Con teclado:** ↓ y ↑ eligen, Enter o Tab usan la elegida (Enter baja, Mayús+Enter sube, Tab pasa a la derecha) y Esc
+  cierra la lista. Si no eliges ninguna, Enter guarda lo que escribiste, como siempre.
+- Lo elegido se guarda tal cual, como texto: una sugerencia como «nov-26» no se vuelve fecha.
+- Si la lista es larga se desplaza con el dedo. Si mueves la hoja y la celda deja de verse, la lista se esconde (y vuelve al
+  regresar); así no queda encima de los botones.
+- **Cuándo no sale:** con números, fechas («15 nov», «nov-26») o fórmulas (lo que empieza con = + −) ni en columnas sin textos.
 - **En los formularios de la tarjeta** (Movimientos) la categoría, el detalle y el concepto usan la misma lista. Antes era la
   lista del navegador, que no se veía igual en todos los equipos. El detalle muestra primero lo usado con la categoría escrita.
+  Con teclado, Tab usa la elegida y pasa al campo siguiente. Después de guardar, los campos quedan en blanco para el
+  siguiente movimiento (antes quedaba el texto anterior y había que borrarlo para que salieran las sugerencias).
 - **Modo oscuro:** con el teléfono en modo oscuro, la barra donde se escribe en la hoja (y el cuadro de la celda) era gris
   oscuro con letra casi negra y no se leía lo escrito. Ahora es blanca con letra oscura, como la hoja.
 - Para desarrolladores: `js/suggest.js` (índice y orden de las sugerencias, sin DOM; y la lista flotante). Se carga aparte:

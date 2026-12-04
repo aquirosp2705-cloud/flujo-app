@@ -199,7 +199,8 @@ la abre, prueba la conexión, la guarda en el dispositivo y baja los datos. No i
   a la categoría), primero sale lo que usaste junto a ese mismo texto.
 - **Con teclado:** ↓ y ↑ eligen, Enter o Tab usan la elegida (Enter baja, Mayús+Enter sube, Tab pasa a la derecha) y Esc
   cierra la lista. Si no eliges ninguna, Enter guarda lo que escribiste, como siempre.
-- Lo elegido se guarda tal cual, como texto: una sugerencia como «nov-26» no se vuelve fecha.
+- Lo elegido se guarda tal cual, como texto: una sugerencia como «nov-26» no se vuelve fecha. (En una columna de meses sale
+  en cambio la lista de meses de la v53, y el mes elegido sí queda como fecha.)
 - Si la lista es larga se desplaza con el dedo. Si mueves la hoja y la celda deja de verse, la lista se esconde (y vuelve al
   regresar); así no queda encima de los botones.
 - **Cuándo no sale:** con números, fechas («15 nov», «nov-26») o fórmulas (lo que empieza con = + −) ni en columnas sin textos.

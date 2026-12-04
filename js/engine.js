@@ -455,14 +455,21 @@ export class Engine {
   }
   /** Copia un rango y lo pega ajustando referencias relativas (como Excel). */
   copyPaste(sid, r0, c0, r1, c1, dsid, dr, dc) {
-    const a = this._ld(sid), b = this._ld(dsid);
+    const a = this._ld(sid), b = this._ld(dsid), h = r1 - r0 + 1, w = c1 - c0 + 1;
+    // v54: los estilos y qué celdas son TEXTO (guardadas como ="..."), tomados ANTES de pegar (lo pegado puede pisar el origen)
+    const styles = [], texts = [];
+    for (let i = 0; i < h; i++) for (let j = 0; j < w; j++) { styles.push(a.styleAt(r0 + i, c0 + j)); texts.push(a.textCells.has(K(r0 + i, c0 + j))); }
     this.hf.copy({ start: { sheet: a.hfId, row: r0, col: c0 }, end: { sheet: a.hfId, row: r1, col: c1 } });
     const ch = this.hf.paste({ sheet: b.hfId, row: dr, col: dc });
     this.dirty.add(b.id);
-    const nr = dr + (r1 - r0) + 1, nc = dc + (c1 - c0) + 1;
+    const nr = dr + h, nc = dc + w;
     if (nr > b.rows) b.rows = nr; if (nc > b.cols) b.cols = nc;
-    // los estilos viajan con la copia
-    for (let i = 0; i <= r1 - r0; i++) for (let j = 0; j <= c1 - c0; j++) b.setStyle(dr + i, dc + j, a.styleAt(r0 + i, c0 + j));
+    // los estilos y los textos viajan con la copia: un texto copiado sigue siendo texto (antes quedaba la fórmula ="...")
+    for (let i = 0; i < h; i++) for (let j = 0; j < w; j++) {
+      const n = i * w + j, k = K(dr + i, dc + j);
+      b.setStyle(dr + i, dc + j, styles[n]);
+      if (texts[n]) b.textCells.add(k); else b.textCells.delete(k);
+    }
     return this._changes(ch);
   }
   /**

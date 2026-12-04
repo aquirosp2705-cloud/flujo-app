@@ -760,7 +760,8 @@ function prbValidate(eng, prep, v, opts) {
   if (E && E.value === 0) errors.push({ field: 'E', msg: 'El monto no puede ser cero.' });
   const D = readAmount(v, 'D', 'el ajuste', errors, { optional: true });
   if (E && B && E.value > 0 && /pago/i.test(B)) warnings.push({ code: 'sign', field: 'E', confirm: true, msg: 'Un pago sale de la cuenta: se registra con monto negativo. ¿Seguro que es positivo?' });
-  const alsoCard = (v.alsoCard === true || v.alsoCard === 'true' || v.alsoCard === 'on') && E !== null && E.value < 0;
+  // v54: misma regla que la que muestra la casilla (concepto con «pago» y monto negativo): si dejó de verse, no se registra en la tarjeta
+  const alsoCard = (v.alsoCard === true || v.alsoCard === 'true' || v.alsoCard === 'on') && E !== null && E.value < 0 && /pago/i.test(B);
   if (errors.length) return { errors, warnings, checks };
   return { errors, warnings, checks, parsed: { mode, month: m, B, E, D, alsoCard } };
 }
@@ -1066,7 +1067,11 @@ export function mountForm(host, ctx, formId) {
       withSG((M) => {
         if (S.dead || els.inputs[f.key] !== mine || els.sg[f.key]) return;      // el campo ya se reemplazó
         if (dl) { mine.removeAttribute('list'); dl.remove(); }
-        els.sg[f.key] = M.attachSuggest(mine, { source: (q) => suggestFor(f.suggest, q), label: 'Lo que ya usaste: ' + f.label.toLowerCase() });
+        els.sg[f.key] = M.attachSuggest(mine, {
+          source: (q) => suggestFor(f.suggest, q), label: 'Lo que ya usaste: ' + f.label.toLowerCase(),
+          onPick: (t, how) => pickSuggestion(f.key, t, how),
+          obstruct: () => [...document.querySelectorAll('.qk-bar, .lg-bar')],      // v54: con el campo detrás de la barra de Guardar, la lista se esconde
+        });
       });
     }
     const v = S.values[f.key]; if (v !== undefined && v !== null) input.value = String(v);
@@ -1076,7 +1081,7 @@ export function mountForm(host, ctx, formId) {
       if (sg && sg.onKey(e)) return;                       // v52: ↑ ↓ Enter Esc para la lista de sugerencias abierta
       if (e.key !== 'Enter') return;
       e.preventDefault();
-      const all = [...els.fields.querySelectorAll('input:not([type=checkbox]),button.qk-seg-b')], i = all.indexOf(input);
+      const all = nextFields(), i = all.indexOf(input);
       (all[i + 1] || els.save).focus();
     });
     const row = el('div', { class: 'qk-inp' });
@@ -1089,6 +1094,24 @@ export function mountForm(host, ctx, formId) {
     }
     wrap.append(el('label', { for: id, text: f.label }), row, help, live, err);
     return wrap;
+  }
+  /** Campos a los que pasa Enter (y Tab tras elegir una sugerencia): los de texto, en orden; los botones de opciones se saltan. */
+  const nextFields = () => [...els.fields.querySelectorAll('input:not([type=checkbox]),button.qk-seg-b')];
+  /**
+   * v54: elegida una sugerencia: se escribe en el campo (como si se tecleara). Con un toque se sigue en el mismo campo; Enter y Tab pasan
+   * al campo siguiente, el mismo al que pasa Enter (antes Tab caía en el botón «Detalle» y lo que se escribía después se perdía); Mayús+Tab
+   * vuelve al anterior. Escribirla puede rehacer los campos (p. ej. «pago» en la cuenta agrega la casilla): se busca el campo de nuevo.
+   */
+  function pickSuggestion(key, t, how) {
+    const inp = els.inputs[key];
+    if (!inp || !inp.isConnected) return;
+    inp.value = t;
+    try { inp.setSelectionRange(t.length, t.length); } catch (e) { /* tipos sin selección */ }
+    inp.dispatchEvent(new Event('input', { bubbles: true }));
+    if (how === 'click') return;
+    const all = nextFields(), i = all.indexOf(els.inputs[key]);
+    if (how === 'shift-tab') { if (i > 0) all[i - 1].focus(); }
+    else (all[i + 1] || els.save).focus();
   }
   /** v52: sugerencias de un campo: lo ya escrito en esa columna de la hoja (índice perezoso, uno por preparación). */
   function suggestFor(kind, q) {
@@ -1114,10 +1137,24 @@ export function mountForm(host, ctx, formId) {
     const a = document.activeElement, key = a && a.getAttribute ? a.getAttribute('data-key') : null;
     const pos = a && a.selectionStart != null ? [a.selectionStart, a.selectionEnd] : null;
     const wasOpen = !!(key && els.sg[key] && els.sg[key].isOpen());         // v52: la lista de sugerencias estaba abierta en ese campo
+    const seg = segFocus(a);
     renderFields();
     const n = key && els.inputs[key];
     if (n && n.focus) { n.focus(); if (pos && n.setSelectionRange) { try { n.setSelectionRange(pos[0], pos[1]); } catch (e) { /* tipos sin selección */ } } }
+    else restoreSegFocus(seg);
     if (wasOpen && els.sg[key]) els.sg[key].update();                       // …y sigue abierta en el campo nuevo (p. ej. al escribir «pago» en la cuenta)
+  }
+  /** v54: ¿el foco está en un botón de opciones («La columna C es», el modo)? Al rehacer los campos vuelve al mismo botón (antes, a la página). */
+  function segFocus(a) {
+    if (!a || !a.closest || !els.fields.contains(a) || !a.closest('.qk-seg')) return null;
+    const w = a.closest('[data-key]');
+    return w ? { key: w.getAttribute('data-key'), val: a.getAttribute('data-val') } : null;
+  }
+  function restoreSegFocus(seg) {
+    if (!seg) return;
+    const g = els.inputs[seg.key];
+    const b = g && g.querySelectorAll ? [...g.querySelectorAll('button[data-val]')].find((x) => x.getAttribute('data-val') === seg.val) : null;
+    if (b) b.focus();
   }
   function setInput(key, v) {
     S.values[key] = v;
@@ -1309,7 +1346,7 @@ export function mountForm(host, ctx, formId) {
     applyDefaults(false);
     renderBand(); renderPicker();
     const sig = JSON.stringify(spec.fields(S, S.prep).map((f) => [f.key, f.type, f.label, f.unit || '']));
-    if (!els.fields.childElementCount || sig !== S.sig) renderFields();
+    if (!els.fields.childElementCount || sig !== S.sig) { const seg = segFocus(document.activeElement); renderFields(); restoreSegFocus(seg); }
     else syncInputs();
     updateLive();
     els.save.disabled = S.saving;

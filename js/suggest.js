@@ -162,13 +162,14 @@ export function isMonthYearFormat(nf) {
 let SEQ = 0;
 
 export function attachSuggest(input, opts = {}) {
-  const o = Object.assign({ source: () => [], onPick: null, preselect: null, label: 'Sugerencias: lo que ya usaste', limit: 6, minWidth: 180, maxWidth: 480 }, opts);
+  const o = Object.assign({ source: () => [], onPick: null, preselect: null, obstruct: null, label: 'Sugerencias: lo que ya usaste', limit: 6, minWidth: 180, maxWidth: 480 }, opts);
   const id = 'sg-' + (++SEQ);
   const list = document.createElement('ul');
   list.className = 'sg-list'; list.id = id; list.hidden = true;
   list.setAttribute('role', 'listbox'); list.setAttribute('aria-label', o.label);
   let items = [], active = -1, open = false, dead = false, quiet = false, raf = 0, blurT = 0, typed = '';
   let off = false, clips = null;                                        // off: escondida porque el campo no se ve; clips: contenedores que lo recortan
+  let shieldRect = null, shieldT = 0;                                   // v54: tras elegir con clic, el resto del doble clic no cae en lo de debajo
 
   input.setAttribute('role', 'combobox');
   input.setAttribute('aria-autocomplete', 'list');
@@ -187,7 +188,9 @@ export function attachSuggest(input, opts = {}) {
     if (!li || !list.contains(li)) return;
     e.preventDefault();
     if (off) return;                                                    // escondida (el campo no se ve): no escribe nada
+    const rect = list.getBoundingClientRect();                          // lo que tapaba la lista, antes de cerrarla
     pick(Number(li.dataset.i), 'click');
+    shield(rect);
   });
 
   const onWin = (e) => { if (!e || e.target !== list) schedule(); };    // el desplazamiento de la lista misma no la recoloca (volvía arriba)
@@ -198,6 +201,35 @@ export function attachSuggest(input, opts = {}) {
     document[f]('scroll', onWin, true);                                // cualquier contenedor que se desplace (captura)
     document[f]('focusin', onFocusIn);
     if (vv) { vv[f]('resize', onWin); vv[f]('scroll', onWin); }
+  }
+
+  /**
+   * v54: al elegir con un clic (o un toque) la lista se cierra enseguida; el 2.º clic de un doble clic caía en la celda que estaba debajo
+   * (y la abría: lo siguiente que se escribía cambiaba otra fila). Durante medio segundo, los clics y toques dentro de donde estaba la lista
+   * no llegan a nada.
+   */
+  const SHIELD_EV = ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'dblclick', 'touchstart', 'touchend', 'contextmenu'];
+  function onShield(e) {
+    const R = shieldRect;
+    if (!R) return;
+    const t = e.changedTouches && e.changedTouches.length ? e.changedTouches[0] : e;
+    if (t.clientX >= R.left - 4 && t.clientX <= R.right + 4 && t.clientY >= R.top - 4 && t.clientY <= R.bottom + 4) {
+      if (e.cancelable) e.preventDefault();
+      e.stopImmediatePropagation();
+    }
+  }
+  function shield(rect) {
+    unshield();
+    if (!rect || rect.width === 0 || rect.height === 0) return;
+    shieldRect = { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
+    for (const ev of SHIELD_EV) document.addEventListener(ev, onShield, { capture: true, passive: false });
+    shieldT = setTimeout(unshield, 500);
+  }
+  function unshield() {
+    clearTimeout(shieldT); shieldT = 0;
+    if (!shieldRect) return;
+    shieldRect = null;
+    for (const ev of SHIELD_EV) document.removeEventListener(ev, onShield, { capture: true });
   }
 
   function render() {
@@ -219,7 +251,7 @@ export function attachSuggest(input, opts = {}) {
     const kids = list.children;
     for (let k = 0; k < kids.length; k++) kids[k].setAttribute('aria-selected', k === i ? 'true' : 'false');
     if (i >= 0 && kids[i]) {
-      input.setAttribute('aria-activedescendant', kids[i].id);
+      if (!off) input.setAttribute('aria-activedescendant', kids[i].id);  // escondida: no se anuncia una opción que no se ve
       const li = kids[i];
       if (i === 0) list.scrollTop = 0;                                  // la primera y la última, con el margen de la lista
       else if (i === kids.length - 1) list.scrollTop = list.scrollHeight;
@@ -252,22 +284,45 @@ export function attachSuggest(input, opts = {}) {
       const q = p.getBoundingClientRect(), t0 = q.top + p.clientTop, l0 = q.left + p.clientLeft;
       vt = Math.max(vt, t0); vb = Math.min(vb, t0 + p.clientHeight); vl = Math.max(vl, l0); vr = Math.min(vr, l0 + p.clientWidth);
     }
-    off = r.width === 0 || vr - vl < 1 || vb - vt < Math.min(r.height / 2, 12);
-    if (off) { list.style.visibility = 'hidden'; return; }             // el campo salió de la vista: la lista no queda suelta encima de otra cosa
-    list.style.visibility = '';
+    // v54: lo que tapa sin recortar (la barra fija de Guardar del formulario): tapa el campo por arriba o por abajo, y la lista no va encima
+    let limT = top, limB = bottom;
+    if (o.obstruct) {
+      let obs = [];
+      try { obs = o.obstruct() || []; } catch (e) { console.warn('[sugerencias]', e); }
+      for (const n of obs) {
+        if (!n || !n.isConnected || !n.getBoundingClientRect) continue;
+        const q = n.getBoundingClientRect();
+        if (q.width === 0 || q.height === 0 || q.right <= r.left || q.left >= r.right) continue;
+        if (q.bottom > vt && q.top < vb) { if (q.top <= vt) vt = Math.max(vt, q.bottom); else vb = Math.min(vb, q.top); }
+        if (q.top > r.top) limB = Math.min(limB, q.top); else if (q.bottom < r.bottom) limT = Math.max(limT, q.bottom);
+      }
+    }
+    // escondida si el campo no se ve o casi no se ve (arriba/abajo o a los lados: la hoja se desplazó en cualquier sentido)
+    setOff(r.width === 0 || vr - vl < Math.min(r.width / 2, 24) || vb - vt < Math.min(r.height / 2, 12));
+    if (off) return;                                                    // la lista no queda suelta encima de otra cosa
     let width = Math.max(r.width, o.minWidth);
     width = Math.max(120, Math.min(width, o.maxWidth, w - 2 * margin));
-    let x = Math.min(r.left, left0 + w - margin - width);
+    const xmax = left0 + w - margin - width;
+    let x = Math.min(r.left, xmax);
+    x = Math.max(x, Math.min(vl, xmax));                                // v54: no empieza a la izquierda de lo que se ve del campo (encabezados, menú)
     x = Math.max(x, left0 + margin);
     list.style.left = Math.round(x) + 'px'; list.style.width = Math.round(width) + 'px';
     const natural = list.scrollHeight + (list.offsetHeight - list.clientHeight);     // alto completo sin quitar el tope (así no vuelve arriba)
-    const below = bottom - r.bottom - gap - margin, above = r.top - top - gap - margin;
+    const below = Math.min(bottom, limB) - r.bottom - gap - margin, above = r.top - Math.max(top, limT) - gap - margin;
     const down = below >= natural || below >= above;
     const room = Math.max(down ? below : above, 56);
     const hgt = Math.min(natural, room);
     list.style.maxHeight = Math.floor(hgt) + 'px';
     list.style.top = Math.round(down ? r.bottom + gap : r.top - gap - hgt) + 'px';
     list.classList.toggle('sg-up', !down);
+  }
+  /** v54: escondida (el campo no se ve) = cerrada para los lectores de pantalla; al volver a verse, vuelve con la opción marcada. */
+  function setOff(v) {
+    off = v;
+    list.style.visibility = v ? 'hidden' : '';
+    input.setAttribute('aria-expanded', v ? 'false' : 'true');
+    const li = !v && active >= 0 ? list.children[active] : null;
+    if (li) input.setAttribute('aria-activedescendant', li.id); else input.removeAttribute('aria-activedescendant');
   }
   function show() {
     if (!list.isConnected) document.body.append(list);
@@ -281,7 +336,7 @@ export function attachSuggest(input, opts = {}) {
     if (raf) { cancelAnimationFrame(raf); raf = 0; }
     if (open) listen(false);
     open = false; active = -1; items = []; off = false; clips = null;
-    list.hidden = true;
+    list.hidden = true; list.style.maxHeight = ''; list.style.visibility = '';   // v54: el tope de la vez anterior no cuenta al medir la próxima
     input.setAttribute('aria-expanded', 'false');
     input.removeAttribute('aria-activedescendant');
   }
@@ -294,6 +349,7 @@ export function attachSuggest(input, opts = {}) {
     res = res.filter((t) => typeof t === 'string' && t).slice(0, o.limit);
     if (!res.length) { close(); return; }
     items = res; active = -1; input.removeAttribute('aria-activedescendant');      // lo marcado antes ya no vale
+    list.style.maxHeight = '';                                          // v54: resultados nuevos: se miden sin el tope anterior (si no, pueden quedar lejos del campo)
     render(); show();
     list.scrollTop = 0;                                                 // resultados nuevos: desde el primero (ya visible: escondida no se puede)
     if (o.preselect) {                                                  // v53: p. ej. el mes más cercano a hoy ya marcado
@@ -333,7 +389,7 @@ export function attachSuggest(input, opts = {}) {
   }
   function destroy() {
     if (dead) return;
-    close(); dead = true;
+    close(); unshield(); dead = true;
     input.removeEventListener('input', onInput);
     input.removeEventListener('blur', onBlur);
     input.removeEventListener('focus', onFocus);

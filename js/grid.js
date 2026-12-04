@@ -1008,7 +1008,9 @@ export class SheetGrid {
     this.edit = null; this._pointReset(); this._paintRefs('');
     const text = this.ed.value;
     this.ed.style.display = 'none';
-    if (text !== e.orig || (text === e.orig && this._isTextFormulaAt(e.r, e.c))) this._applyText(e.r, e.c, text);   // v37: fórmula que era texto: al confirmarla calcula
+    // v37: fórmula que era texto: al confirmarla calcula. v54: lo tecleado desde cero (modo «enter») se lee siempre, aunque sea igual a lo que
+    // había: «nov-26» tecleado sobre el TEXTO «nov-26» queda fecha, como en Excel (_applyText no hace nada si el valor no cambia)
+    if (text !== e.orig || e.mode === 'enter' || this._isTextFormulaAt(e.r, e.c)) this._applyText(e.r, e.c, text);
     this._focusKb();
     this._updateBar();
     if (move) this._move(move.dr, move.dc);
@@ -1019,7 +1021,13 @@ export class SheetGrid {
     this.barDirty = false;
     const m = this.sh.mergeAt(this.anchor.r, this.anchor.c);
     const r = m ? m.r0 : this.anchor.r, c = m ? m.c0 : this.anchor.c;
-    if (this.bar.value !== this._rawText(r, c) || this._isTextFormulaAt(r, c)) this._applyText(r, c, this.bar.value);
+    if (this.bar.value !== this._rawText(r, c) || this._isTextFormulaAt(r, c) || this._retypedAsValue(r, c, this.bar.value)) this._applyText(r, c, this.bar.value);
+  }
+  /** v54: la celda tiene un TEXTO y lo escrito (igual a ese texto) se lee como número, fecha o VERDADERO: se guarda como tal, como al teclearlo. */
+  _retypedAsValue(r, c, text) {
+    const cur = this.eng.raw(this.sid, r, c);
+    if (typeof cur !== 'string' || cur[0] === '=') return false;
+    return typeof parseInput(text, this.eng.styles[this.sh.styleAt(r, c)] || EMPTY).raw !== 'string';
   }
   _applyText(r, c, text) {
     if (this.opts.readOnly) return;

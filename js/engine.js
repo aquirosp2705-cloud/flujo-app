@@ -542,8 +542,25 @@ export class Engine {
     }
     return out;
   }
-  undo() { if (!this.hf.isThereSomethingToUndo()) return null; return this._markDirty(this._changes(this.hf.undo())); }
-  redo() { if (!this.hf.isThereSomethingToRedo()) return null; return this._markDirty(this._changes(this.hf.redo())); }
+  undo() { if (!this.hf.isThereSomethingToUndo()) return null; return this._markDirty(this._retext(this._changes(this.hf.undo()))); }
+  redo() { if (!this.hf.isThereSomethingToRedo()) return null; return this._markDirty(this._retext(this._changes(this.hf.redo()))); }
+  /**
+   * v54: deshacer y rehacer devuelven el contenido de las celdas, pero no la marca de texto (`textCells`). Se rehace con la regla con que
+   * se carga la hoja: un ="..." que, escrito, se leería como número, fecha o VERDADERO es un texto guardado así; cualquier otro contenido
+   * no lleva la marca. Antes, al deshacer, un texto como «0012345678» volvía como la fórmula ="0012345678", y una fórmula podía quedar
+   * marcada como texto. En una celda que queda vacía la marca se deja como estaba: ahí no hace nada, y al rehacer un «mover» (el motor
+   * no avisa qué celdas cambian) el texto vuelve a su lugar con su marca.
+   */
+  _retext(ch) {
+    for (const x of ch) {
+      const sh = this.sheet(x.sid); if (!sh) continue;
+      const ser = this.hf.getCellSerialized(this._addr(sh, x.r, x.c));
+      if (ser === null || ser === undefined || ser === '') continue;
+      const u = typeof ser === 'string' ? unwrapText(ser) : null;
+      if (u != null && looksParsable(u)) sh.textCells.add(K(x.r, x.c)); else sh.textCells.delete(K(x.r, x.c));
+    }
+    return ch;
+  }
   /** v40: lo que deshace o rehace el motor queda marcado para guardar en SU hoja (antes solo se guardaba la hoja abierta). */
   _markDirty(ch) { for (const x of ch) this.dirty.add(x.sid); return ch; }
   /** Recalcula funciones volátiles (HOY()) */

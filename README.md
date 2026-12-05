@@ -181,6 +181,9 @@ la abre, prueba la conexión, la guarda en el dispositivo y baja los datos. No i
   la abría, y lo que se escribía después cambiaba otra fila.
 - **Copiar, pegar y rellenar (Ctrl+D) una celda de texto** que la hoja guarda como texto (por ejemplo «Verdadero» o un número
   con ceros a la izquierda): la copia sigue siendo texto. Antes quedaba como la fórmula ="…".
+- **Deshacer y rehacer** (Ctrl+Z, Ctrl+Y) devuelven también qué celdas son texto. Antes, al deshacer algo escrito, pegado,
+  rellenado, borrado o movido encima de un texto como «0012345678», volvía como la fórmula ="0012345678"; y una fórmula pisada por
+  un texto podía volver marcada como texto.
 - **Volver a escribir lo mismo:** si una celda tiene como texto algo que escrito sería una fecha o un número (por ejemplo
   «nov-26» o «45.30», que vinieron así del Excel) y lo escribes otra vez igual, ahora queda como fecha o número. Antes no
   cambiaba, porque era lo mismo. Si de verdad es lo mismo, no se agrega un paso a Deshacer.
@@ -192,15 +195,15 @@ la abre, prueba la conexión, la guarda en el dispositivo y baja los datos. No i
 - **Lista hacia arriba** en computadoras con barras de desplazamiento visibles: ya no queda separada de la celda.
 - **Lectores de pantalla:** mientras la lista está escondida, el campo ya no la anuncia como abierta.
 - **Formularios:**
-  - Tab con una sugerencia marcada la escribe y pasa al campo siguiente, el mismo al que pasa Enter. Antes caía en un botón
-    de opciones («Detalle» / «Saldo diferido») y lo que se escribía después se perdía. Mayús+Tab la escribe y vuelve al
-    control anterior.
+  - Enter o Tab con una sugerencia marcada la escriben y pasan al campo siguiente, como Enter sin la lista. Antes Enter se
+    quedaba en el campo, y Tab caía en un botón de opciones («Detalle» / «Saldo diferido») y lo que se escribía después se
+    perdía. Mayús+Tab la escribe y vuelve al control anterior. Con un toque se sigue en el mismo campo.
   - Los botones de opciones y la lista de pólizas no pierden el foco al usarlos con Espacio o Enter: el siguiente Tab sigue
     desde ahí (antes volvía al principio del formulario).
   - Cuenta de ahorros: si marcaste «También registrar este pago en la tarjeta» y luego cambias el concepto y ya no dice
     «pago», la casilla se va y tampoco se registra el pago en la tarjeta. Antes se registraba aunque la casilla no se viera.
 - Para desarrolladores: `attachSuggest` acepta `obstruct` (barras fijas que pueden tapar el campo); `copyPaste` del motor
-  copia también la marca de texto de cada celda.
+  copia también la marca de texto de cada celda, y `undo`/`redo` la rehacen para las celdas que cambiaron (`_retext`).
 
 ## Meses en la hoja (v53)
 

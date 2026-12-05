@@ -974,7 +974,7 @@ export class SheetGrid {
     this._ensureVisible(r, c);
     const orig = this._rawText(r, c);
     const text = initial != null ? initial : orig;
-    this.edit = { r, c, mode, orig }; this._pointReset();
+    this.edit = { r, c, mode, orig, fresh: initial != null }; this._pointReset();   // v54: fresh = se empezó tecleando (no con F2 ni doble clic)
     const R = this._cellRect(r, c), ed = this.ed;
     ed.style.cssText = `display:block;left:${R.x}px;top:${R.y}px;min-width:${Math.max(R.w, 80)}px;width:${Math.max(R.w, 80)}px;height:${R.h}px;font-size:${13 * this.zoom}px`;
     ed.value = text; this.bar.value = text; this._paintRefs(text);
@@ -1008,9 +1008,10 @@ export class SheetGrid {
     this.edit = null; this._pointReset(); this._paintRefs('');
     const text = this.ed.value;
     this.ed.style.display = 'none';
-    // v37: fórmula que era texto: al confirmarla calcula. v54: lo tecleado desde cero (modo «enter») se lee siempre, aunque sea igual a lo que
-    // había: «nov-26» tecleado sobre el TEXTO «nov-26» queda fecha, como en Excel (_applyText no hace nada si el valor no cambia)
-    if (text !== e.orig || e.mode === 'enter' || this._isTextFormulaAt(e.r, e.c)) this._applyText(e.r, e.c, text);
+    // v37: fórmula que era texto: al confirmarla calcula. v54: lo tecleado desde cero se lee siempre, aunque sea igual a lo que había:
+    // «nov-26» tecleado sobre el TEXTO «nov-26» queda fecha, como en Excel (_applyText no hace nada si el valor no cambia). Abrir la celda
+    // con F2 o doble clic y confirmarla sin cambiar nada no la toca (F2 dentro del editor cambia el modo, por eso no se mira el modo).
+    if (text !== e.orig || e.fresh || this._isTextFormulaAt(e.r, e.c)) this._applyText(e.r, e.c, text);
     this._focusKb();
     this._updateBar();
     if (move) this._move(move.dr, move.dc);
@@ -1120,7 +1121,8 @@ export class SheetGrid {
     if (h && h.fmt) { for (const [r, c, s] of h.fmt) this.sh.setStyle(r, c, s); this._afterFormat(); return; }   // el último cambio fue de formato
     const n = h && h.hf && h.steps > 1 ? h.steps : 1;
     let all = null;
-    for (let i = 0; i < n; i++) { const ch = this.eng.undo(); if (ch === null) break; all = (all || []).concat(ch); }
+    try { for (let i = 0; i < n; i++) { const ch = this.eng.undo(); if (ch === null) break; all = (all || []).concat(ch); } }
+    catch (err) { this._historyFailed('deshacer', err); return; }
     if (all === null) { this._toast('Nada que deshacer'); return; }
     // v45: deshacer un «mover» devuelve también fórmulas de otras hojas cuyo valor no cambió (CONSOL vuelve a la celda de antes): se guardan
     if (h.dirty) for (const s of h.dirty) this.eng.dirty.add(s);
@@ -1132,11 +1134,32 @@ export class SheetGrid {
     if (!(this._redoN && this._redoN.length)) { this._toast('Nada que rehacer en esta hoja'); return; }   // v40
     const x = this._redoN.pop(), n = typeof x === 'number' ? x : x.n, dirty = typeof x === 'number' ? null : x.dirty;
     let all = null;
-    for (let i = 0; i < n; i++) { const ch = this.eng.redo(); if (ch === null) break; all = (all || []).concat(ch); }
+    try { for (let i = 0; i < n; i++) { const ch = this.eng.redo(); if (ch === null) break; all = (all || []).concat(ch); } }
+    catch (err) { this._historyFailed('rehacer', err); return; }
     if (all === null) { this._toast('Nada que rehacer'); return; }
     if (dirty) for (const s of dirty) this.eng.dirty.add(s);
     this._pushHist({ hf: true, steps: n, dirty });                           // vuelve a quedar para Deshacer, en su orden
     this._afterChange(all, { fromUndo: true });
+  }
+  /**
+   * v54: el motor no pudo deshacer o rehacer todo (a HyperFormula le pasa al deshacer algunos «mover» a otra hoja sobre celdas que usan
+   * fórmulas). No se sigue deshaciendo (dañaría más). Si el motor quedó a medio cambiar (`broken`), no se guarda nada de él y la app
+   * vuelve a lo último guardado (`onBroken`).
+   */
+  _historyFailed(what, err) {
+    this.eng.clearHistory(); this._hist = []; this._redoN = [];
+    const broken = this._brokenEngine(what);                 // antes de repintar: con el motor a medias, leer una celda puede fallar
+    try { this._paint(true); this._paintSel(); this._updateBar(); this._updateStatus(); } catch (e) { if (!broken) throw e; }
+    if (!broken) this._toast('No se pudo ' + what + ' (' + (err && err.message ? err.message : err) + ').');
+  }
+  /** v54: con el motor a medio cambiar la hoja deja de aceptar cambios y se avisa a la app (que recarga lo guardado). */
+  _brokenEngine(what) {
+    if (!this.eng.broken) return false;
+    this.opts.readOnly = true; this.clip = null;
+    if (this.edit) { try { this._cancelEdit(); } catch (e) { /* nada */ } }
+    if (typeof this.opts.onBroken === 'function') this.opts.onBroken(what);
+    else this._toast('No se pudo ' + what + '. Recarga la app: lo que se ve quedó a medias y no se va a guardar.');
+    return true;
   }
   _pushHist(x) { if (!this._hist) this._hist = []; this._hist.push(x); if (this._hist.length > 200) this._hist.shift(); }
 
@@ -1337,9 +1360,10 @@ export class SheetGrid {
   _fillRight() {
     if (this.opts.readOnly) return;
     const R = this._rect(); let ch = [];
+    let steps = 1;
     if (R.c0 === R.c1) { if (R.c0 === 0) return; ch = this.eng.copyPaste(this.sid, R.r0, R.c0 - 1, R.r1, R.c0 - 1, this.sid, R.r0, R.c0); }
-    else for (let c = R.c0 + 1; c <= R.c1; c++) ch = ch.concat(this.eng.copyPaste(this.sid, R.r0, R.c0, R.r1, R.c0, this.sid, R.r0, c));
-    this._afterChange(ch);
+    else { steps = R.c1 - R.c0; for (let c = R.c0 + 1; c <= R.c1; c++) ch = ch.concat(this.eng.copyPaste(this.sid, R.r0, R.c0, R.r1, R.c0, this.sid, R.r0, c)); }
+    this._afterChange(ch, { steps });                       // v54: un Deshacer deshace todas las columnas (antes solo la última)
   }
   _doFill(src, tgt) {
     if (this.opts.readOnly) return;
@@ -1415,9 +1439,16 @@ export class SheetGrid {
       if (k.cut) {
         // v45: cortar y pegar = MOVER, como Excel: las fórmulas movidas NO cambian sus referencias (=I44+J44 sigue igual en otra fila), las
         // fórmulas que las usaban las siguen a su nuevo lugar y el formato viaja con ellas. Se pega una sola vez, en la esquina elegida.
+        if (k.sid === this.sid && k.r0 === R.r0 && k.c0 === R.c0) { this.clip = null; this._paintSel(); return; }   // v54: en su mismo lugar no se mueve nada (el motor fallaba al deshacerlo)
         let res;
         try { res = this.eng.moveRange(k.sid, k.r0, k.c0, k.r1, k.c1, this.sid, R.r0, R.c0); }
-        catch (err) { this._toast('No se pudo mover: ' + (err && err.message ? err.message : err)); return; }
+        catch (err) {
+          // v54: el motor quedó a medio mover: la app avisa y vuelve a lo guardado (de esto no se guarda nada)
+          if (this._brokenEngine('mover')) { try { this._paint(true); this._paintSel(); } catch (e) { /* el aviso ya salió */ } return; }
+          // v54: «no se puede mover» no cambió nada y el corte se conserva para pegarlo en otro lugar; con otro error, por si acaso, se olvida
+          if (!(err && err.untouched)) { this.clip = null; this._paint(true); this._paintSel(); }
+          this._toast('No se pudo mover: ' + (err && err.message ? err.message : err)); return;
+        }
         ch = res.changes; moved = res.sids;
         this.clip = null;
         this.anchor = { r: R.r0, c: R.c0 }; this.focus = { r: R.r0 + rows - 1, c: R.c0 + cols - 1 };

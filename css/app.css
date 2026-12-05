@@ -57,7 +57,7 @@ main#screens { min-height: 0; overflow: hidden; position: relative; display: fle
 
 @media (min-width: 900px) {
   #app { grid-template-columns: var(--side-w) minmax(0, 1fr); grid-template-rows: 1fr; }
-  .side { display: flex; flex-direction: column; gap: 4px; padding: 18px 12px; background: var(--card); border-right: 1px solid var(--line); }
+  .side { display: flex; flex-direction: column; gap: 4px; padding: 18px 12px; background: var(--card); border-right: 1px solid var(--line); min-height: 0; overflow-y: auto; }   /* v54: en pantallas bajas el menú se desplaza solo; antes alargaba toda la página y la barra de Guardar quedaba cortada abajo */
   .side .brand { font-size: 22px; font-weight: 800; color: var(--pri); padding: 4px 10px 16px; letter-spacing: -.5px; }
   .side a { display: flex; align-items: center; gap: 12px; padding: 11px 12px; border-radius: 10px; text-decoration: none; color: var(--ink); font-weight: 550; }
   .side a:hover { background: var(--soft); }
@@ -142,6 +142,9 @@ main#screens { min-height: 0; overflow: hidden; position: relative; display: fle
 .mov-pick select { font-weight: 600; }
 .mov-screen .lg-chips { display: none; }
 .mov-screen .qk-back { display: none; }
+/* v54: con una tarjeta, la barra «+ Movimiento» va al final y no pegada abajo: pegada tapaba la barra de Guardar del formulario (las dos
+   quedaban en el mismo borde), y un clic en Guardar abría «+ Movimiento». El libro de una cuenta tiene su barra dentro y no cambia. */
+.mov-body > .qk-form ~ .lg-bar { position: static; }
 
 /* ---------- hoja (cuadrícula) ---------- */
 .sheetbar { display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: var(--card); border-bottom: 1px solid var(--line); }

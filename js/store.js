@@ -569,7 +569,10 @@ export class AutoSaver extends EventTarget {
   /** ¿Hay cambios en memoria sin guardar o un guardado en curso? */
   get hasUnsaved() { return this._hasWork() || !!this._saving; }
 
-  _hasWork() { return this._metaDirty || (this.engine && this.engine.dirty && this.engine.dirty.size > 0); }
+  _hasWork() {
+    if (this.engine && this.engine.broken) return false;     // v54: el motor quedó a medio cambiar (engine.broken): no se guarda nada de él
+    return this._metaDirty || (this.engine && this.engine.dirty && this.engine.dirty.size > 0);
+  }
 
   _emit(status, info = {}) {
     this.status = status;
@@ -598,7 +601,7 @@ export class AutoSaver extends EventTarget {
   }
 
   _schedule() {
-    if (this._disposed) return;
+    if (this._disposed || (this.engine && this.engine.broken)) return;
     const now = Date.now();
     if (!this._firstDirtyAt) this._firstDirtyAt = now;
     if (this._writes === 0) {                       // durante una escritura el estado sigue siendo 'saving'
@@ -636,6 +639,7 @@ export class AutoSaver extends EventTarget {
 
   async _saveOnce(urgent = false) {
     const eng = this.engine;
+    if (eng && eng.broken) { clearTimeout(this._retryTimer); this._retryTimer = null; return null; }   // v54: ni lo pendiente ni la ruta de emergencia
     const all = [...eng.dirty];
     const wantMeta = this._metaDirty || all.includes('meta');
     const sids = all.filter((s) => s !== 'meta');

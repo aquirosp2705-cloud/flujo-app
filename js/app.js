@@ -402,6 +402,7 @@ function scheduleFallbackSave() {
   clearTimeout(fbTimer);
   fbTimer = setTimeout(async () => {
     try {
+      if (state.engine.broken) return;                                // v54: motor a medio cambiar: no se guarda (ver showBrokenModal)
       for (const sid of [...state.engine.dirty]) {
         if (sid === 'meta') await state.store.saveMeta(state.engine.meta); else await state.store.saveSheet(sid, state.engine.exportSheet(sid));
         state.engine.dirty.delete(sid);
@@ -450,6 +451,24 @@ function showReloadModal() {
   const body = el('div', {}, el('p', { text: 'Otro dispositivo guardó cambios nuevos y ya se descargaron. Para verlos hay que recargar la app; lo que tú hiciste ya está guardado.' }),
     el('div', { class: 'row end' }, el('button', { class: 'btn primary', text: 'Recargar ahora', onclick: () => location.reload() })));
   ui.openModal(body, { title: 'Hay cambios nuevos', sheet: false, onClose: () => location.reload() });   // cerrar = recargar: seguir editando con datos viejos los pisaría
+}
+/**
+ * v54: el motor de cálculo falló a mitad de un cambio (deshacer o rehacer algunos «mover» a otra hoja): lo que se ve quedó entre el antes y
+ * el después. Nada de eso se guarda (AutoSaver no guarda un motor `broken`); se espera lo que ya se estaba escribiendo y se recarga lo último
+ * guardado. Cerrar el aviso también recarga: seguir editando no serviría, porque no se guardaría.
+ */
+function showBrokenModal(what) {
+  if (state.brokenShown) return; state.brokenShown = true;
+  let going = false;
+  const reload = async () => {
+    if (going) return; going = true;
+    try { if (state.saver) await withTimeout(state.saver.flush(), 8000); } catch (e) { /* nada */ }
+    location.reload();
+  };
+  const body = el('div', {}, el('p', { text: 'La hoja quedó a medio cambiar y eso no se va a guardar. Al recargar, la app vuelve a lo último que quedó guardado.' }),
+    el('div', { class: 'row end' }, el('button', { class: 'btn primary', text: 'Recargar ahora', onclick: reload })));
+  const app = document.getElementById('app'); if (app) app.inert = true;   // tampoco con el teclado (Tab) se llega a la app de atrás
+  ui.openModal(body, { title: 'No se pudo ' + what, sheet: false, onClose: reload });
 }
 /** Archivos mensuales guardados aquí y aún sin subir (sin red o sin GitHub al crearlos): se suben solos cuando se puede. Sin nada pendiente no usa la red. */
 async function autoArchive() {
@@ -875,7 +894,7 @@ async function openGridIn(host, sidOrName, q) {
   const gwrap = el('div', { class: 'sheetwrap' });
   const hint = nuevo && q.get('r') != null ? el('div', { class: 'sheet-hint', role: 'status' }, el('b', { text: 'Fila ' + (+q.get('r') + 1) + ' (la primera libre): ' }), 'escribe ahí el movimiento. El saldo se calcula solo.') : null;
   wrap.append(...[bar, hint, gwrap].filter(Boolean)); host.append(wrap);
-  const grid = new SheetGrid(gwrap, eng, { onChange: () => ctx.changed([sh.id], 'grid'), onFind: () => ctx.navigate('buscar'), onToast: (m) => toast(m), keepDraftFor: (t) => t === select });
+  const grid = new SheetGrid(gwrap, eng, { onChange: () => ctx.changed([sh.id], 'grid'), onFind: () => ctx.navigate('buscar'), onToast: (m) => toast(m), onBroken: (what) => showBrokenModal(what), keepDraftFor: (t) => t === select });
   const info = catalog.infoFor(sh);
   const r = q.get('r'), c = q.get('c');
   if (host.isConnected) $('#title').textContent = info.short;

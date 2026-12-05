@@ -987,6 +987,29 @@ const UI = {
 };
 
 /* ---------------------------------------------------------------- formulario */
+/**
+ * v54: lo que tapa el campo con foco (opción `obstruct` de las sugerencias): la barra del libro de movimientos, entera, y la barra de
+ * Guardar del formulario desde el borde de arriba de sus botones hasta abajo (su borde de arriba se desvanece y deja ver el campo; el de
+ * abajo es opaco). Un objeto con getBoundingClientRect basta para las sugerencias.
+ */
+function barObstacles() {
+  const out = [...document.querySelectorAll('.lg-bar')];
+  for (const bar of document.querySelectorAll('.qk-bar')) {
+    out.push({
+      isConnected: bar.isConnected,
+      getBoundingClientRect() {
+        const b = bar.getBoundingClientRect();
+        let top = Infinity;
+        for (const k of bar.children) { const q = k.getBoundingClientRect(); if (q.width > 0 && q.height > 0) top = Math.min(top, q.top); }
+        if (!(top < Infinity)) top = b.top;                  // sin botones a la vista: la barra entera
+        top = Math.max(b.top, Math.min(top, b.bottom));
+        return { top, bottom: b.bottom, left: b.left, right: b.right, width: b.width, height: b.bottom - top };
+      },
+    });
+  }
+  return out;
+}
+
 export function mountForm(host, ctx, formId) {
   const form = getForm(formId), spec = UI[formId];
   const root = el('div', { class: 'qk-form' });
@@ -1070,7 +1093,9 @@ export function mountForm(host, ctx, formId) {
         els.sg[f.key] = M.attachSuggest(mine, {
           source: (q) => suggestFor(f.suggest, q), label: 'Lo que ya usaste: ' + f.label.toLowerCase(),
           onPick: (t, how) => pickSuggestion(f.key, t, how),
-          obstruct: () => [...document.querySelectorAll('.qk-bar, .lg-bar')],      // v54: con el campo detrás de la barra de Guardar, la lista se esconde
+          // v54: con el campo detrás de la barra de Guardar, la lista se esconde. La barra del formulario tapa desde sus botones hasta abajo:
+          // arriba de ellos el fondo se desvanece y el campo se ve (con la barra entera se escondía en laptops con lo escrito a la vista)
+          obstruct: barObstacles,
         });
       });
     }
@@ -1100,8 +1125,14 @@ export function mountForm(host, ctx, formId) {
   /**
    * v54: elegida una sugerencia: se escribe en el campo (como si se tecleara). Con un toque se sigue en el mismo campo; Enter y Tab pasan
    * al campo siguiente, el mismo al que pasa Enter (antes Tab caía en el botón «Detalle» y lo que se escribía después se perdía); Mayús+Tab
-   * vuelve al control anterior. Escribirla puede rehacer los campos (p. ej. «pago» en la cuenta agrega la casilla): se busca el campo de nuevo.
+   * vuelve al control anterior. Con Tab y Mayús+Tab el contenido del campo al que se llega queda marcado, como con el Tab del navegador: lo
+   * que se escriba lo reemplaza (antes se agregaba: -120 y luego -80 daba «-120-80»). Escribirla puede rehacer los campos (p. ej. «pago» en
+   * la cuenta agrega la casilla): se busca el campo de nuevo.
    */
+  const focusAs = (n, how) => {
+    n.focus();
+    if ((how === 'tab' || how === 'shift-tab') && n.tagName === 'INPUT' && /^(text|search|tel|url|email)$/.test(n.type)) { try { n.select(); } catch (e) { /* nada */ } }
+  };
   function pickSuggestion(key, t, how) {
     const inp = els.inputs[key];
     if (!inp || !inp.isConnected) return;
@@ -1114,11 +1145,11 @@ export function mountForm(host, ctx, formId) {
       const f = [...root.querySelectorAll('input, button, select, textarea, [tabindex]')]
         .filter((n) => !n.disabled && n.tabIndex >= 0 && n.getClientRects().length && getComputedStyle(n).visibility !== 'hidden');
       const j = f.indexOf(cur);
-      if (j > 0) f[j - 1].focus();
+      if (j > 0) focusAs(f[j - 1], how);
       return;
     }
     const all = nextFields(), i = all.indexOf(cur);
-    (all[i + 1] || els.save).focus();
+    focusAs(all[i + 1] || els.save, how);
   }
   /** v52: sugerencias de un campo: lo ya escrito en esa columna de la hoja (índice perezoso, uno por preparación). */
   function suggestFor(kind, q) {

@@ -132,6 +132,11 @@
   .qk-st-load .qk-dot { animation: none; }
 }
 
+/* v54: al pasar al campo siguiente con Enter o Tab, el campo queda a la vista arriba de la barra pegada abajo (antes podía quedar debajo
+   de ella, y su lista de sugerencias se escondía). 108 px: la barra (74 px) más el relleno de la pantalla, con holgura. Va en cada campo y
+   no en la pantalla: con la pantalla, al recibir el foco los botones de la barra (pegados abajo) la hacían saltar */
+.screen:has(.qk-bar, .lg-bar) :is(input, select, textarea, button, [tabindex]):not(.qk-bar *, .lg-bar *) { scroll-margin-bottom: calc(108px + var(--safe-b, 0px)); }
+
 /* v9: los avisos no tapan la barra de botones de los formularios */
 body:has(.qk-bar) #toasts { bottom: calc(var(--nav-h) + var(--safe-b) + 92px); }
 @media (min-width: 900px) { body:has(.qk-bar) #toasts { bottom: 96px; } }

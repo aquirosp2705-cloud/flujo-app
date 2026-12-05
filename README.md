@@ -202,8 +202,41 @@ la abre, prueba la conexión, la guarda en el dispositivo y baja los datos. No i
     desde ahí (antes volvía al principio del formulario).
   - Cuenta de ahorros: si marcaste «También registrar este pago en la tarjeta» y luego cambias el concepto y ya no dice
     «pago», la casilla se va y tampoco se registra el pago en la tarjeta. Antes se registraba aunque la casilla no se viera.
-- Para desarrolladores: `attachSuggest` acepta `obstruct` (barras fijas que pueden tapar el campo); `copyPaste` del motor
-  copia también la marca de texto de cada celda, y `undo`/`redo` la rehacen para las celdas que cambiaron (`_retext`).
+- **Clic justo después de elegir una sugerencia:** un clic o toque en otro campo o celda en el medio segundo siguiente ya
+  funciona. La protección contra el doble clic cubre solo el lugar donde se eligió; antes bloqueaba cualquier clic y lo
+  escrito después iba al campo anterior. Un arrastre que empieza lejos de ese lugar tampoco se queda pegado.
+- **Tab después de elegir** deja marcado el contenido del campo siguiente, como un Tab normal: lo que escribas lo reemplaza.
+  Antes se agregaba a lo que ya había.
+- **Formularios en portátiles de pantalla baja:** al pasar al campo siguiente con Enter o Tab, el campo queda entero arriba de
+  la barra de Guardar y su lista sale. La página ya no queda más alta que la ventana: el menú de la izquierda se desplaza
+  solo y la barra de Guardar se ve completa.
+- **Hoja:**
+  - Rehacer (Ctrl+Y) después de deshacer un cortar y pegar deja los textos como textos. Antes volvían como la fórmula ="…"
+    y así se guardaban.
+  - Cortar un bloque con celdas vacías y pegarlo en otra hoja ya lo mueve entero. Antes fallaba a medias: el origen quedaba
+    vacío y al destino le faltaban datos.
+  - Pegar un corte en el mismo lugar no hace nada (antes daba error). Si un corte no se puede pegar en un lugar, se conserva
+    para pegarlo en otro.
+  - F2 o doble clic y Enter sin cambiar nada ya no toca la celda. Antes la volvía a leer, y un texto como «nov-26» pasaba a
+    fecha. Escribir de nuevo lo mismo sí la vuelve a leer, como en el punto de arriba.
+  - Ctrl+R (rellenar a la derecha) se deshace con un solo Ctrl+Z.
+  - Después de deshacer un pegado sobre celdas vacías, lo que se escribe ahí se reconoce bien. Antes un número podía quedar
+    como texto.
+  - Si deshacer o rehacer falla a mitad (pasa con algunos cortar y pegar entre hojas), lo que quedó a medias ya no se guarda:
+    sale un aviso, y al recargar la app vuelve a lo último guardado. Antes se podía guardar así, con fórmulas de saldo cambiadas
+    o filas que no quedaban en ninguna hoja, y salía un error sin aviso.
+- **Movimientos con una tarjeta:** la barra «+ Movimiento» va al final del formulario. Antes se pegaba abajo encima de la barra
+  de Guardar, y un clic en Guardar abría «+ Movimiento» hasta bajar al final.
+- **Límites conocidos (ya existían):** un relleno o pegado de muchas filas puede no deshacerse completo (el historial guarda
+  100 pasos del motor); deshacer un cortar y pegar en un libro grande tarda; deshacer un cortar y pegar entre hojas sobre
+  celdas que usan otras fórmulas puede fallar (la app lo avisa y vuelve a lo último guardado).
+- Para desarrolladores: `attachSuggest` acepta `obstruct` (barras fijas que pueden tapar el campo; sirve cualquier objeto con
+  `getBoundingClientRect`); `copyPaste` del motor copia también la marca de texto de cada celda, y `undo`/`redo` la rehacen
+  para las celdas que cambiaron (`_retext`).
+  `undo` guarda las celdas de cada paso para su `redo` (el motor no las avisa al rehacer un mover), y `clearHistory()` vacía
+  los dos historiales. `patchMoveToOtherSheet` corrige el mover entre hojas de HyperFormula con celdas vacías. Si HyperFormula
+  falla a mitad de un deshacer, rehacer o mover, el motor queda `broken`: `AutoSaver` no guarda nada de él y la cuadrícula llama
+  a `onBroken` (la app avisa y recarga lo guardado).
 
 ## Meses en la hoja (v53)
 

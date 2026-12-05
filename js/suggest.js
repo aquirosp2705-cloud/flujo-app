@@ -169,7 +169,7 @@ export function attachSuggest(input, opts = {}) {
   list.setAttribute('role', 'listbox'); list.setAttribute('aria-label', o.label);
   let items = [], active = -1, open = false, dead = false, quiet = false, raf = 0, blurT = 0, typed = '';
   let off = false, clips = null;                                        // off: escondida porque el campo no se ve; clips: contenedores que lo recortan
-  let shieldRect = null, shieldT = 0;                                   // v54: tras elegir con clic, el resto del doble clic no cae en lo de debajo
+  let shieldBox = null, shieldT = 0, lastPT = '';                       // v54: tras elegir con clic, el resto del doble clic no cae en lo de debajo
 
   input.setAttribute('role', 'combobox');
   input.setAttribute('aria-autocomplete', 'list');
@@ -183,14 +183,15 @@ export function attachSuggest(input, opts = {}) {
   input.addEventListener('blur', onBlur);
   input.addEventListener('focus', onFocus);
   list.addEventListener('mousedown', (e) => e.preventDefault());       // el campo no pierde el foco (ni el teclado del celular)
+  list.addEventListener('pointerdown', (e) => { lastPT = e.pointerType || ''; });
   list.addEventListener('click', (e) => {
     const li = e.target && e.target.closest ? e.target.closest('.sg-opt') : null;
     if (!li || !list.contains(li)) return;
     e.preventDefault();
     if (off) return;                                                    // escondida (el campo no se ve): no escribe nada
-    const rect = list.getBoundingClientRect();                          // lo que tapaba la lista, antes de cerrarla
     pick(Number(li.dataset.i), 'click');
-    shield(rect);
+    // el 2.º clic de un doble clic cae en el mismo punto; el 2.º toque de un doble toque, cerca (con el dedo se apunta peor)
+    if (e.clientX || e.clientY) shield(e.clientX, e.clientY, (e.pointerType || lastPT) === 'mouse' ? 8 : 32);
   });
 
   const onWin = (e) => { if (!e || e.target !== list) schedule(); };    // el desplazamiento de la lista misma no la recoloca (volvía arriba)
@@ -205,30 +206,31 @@ export function attachSuggest(input, opts = {}) {
 
   /**
    * v54: al elegir con un clic (o un toque) la lista se cierra enseguida; el 2.º clic de un doble clic caía en la celda que estaba debajo
-   * (y la abría: lo siguiente que se escribía cambiaba otra fila). Durante medio segundo, los clics y toques dentro de donde estaba la lista
-   * no llegan a nada.
+   * (y la abría: lo siguiente que se escribía cambiaba otra fila). Durante medio segundo, los clics y toques que caen CERCA del punto
+   * elegido (a 12 px con el ratón, a 36 px con el dedo) no llegan a nada. Un clic o toque a propósito en otro lugar sí llega, y el
+   * gesto que empieza lejos termina el escudo: si no, su soltar no llegaba (un arrastre de rellenar quedaba pegado).
    */
   const SHIELD_EV = ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'dblclick', 'touchstart', 'touchend', 'contextmenu'];
+  const PRESS = { pointerdown: 1, mousedown: 1, touchstart: 1 };
   function onShield(e) {
-    const R = shieldRect;
-    if (!R) return;
+    const B = shieldBox;
+    if (!B) return;
     const t = e.changedTouches && e.changedTouches.length ? e.changedTouches[0] : e;
-    if (t.clientX >= R.left - 4 && t.clientX <= R.right + 4 && t.clientY >= R.top - 4 && t.clientY <= R.bottom + 4) {
+    if (Math.abs(t.clientX - B.x) <= B.r && Math.abs(t.clientY - B.y) <= B.r) {
       if (e.cancelable) e.preventDefault();
       e.stopImmediatePropagation();
-    }
+    } else if (PRESS[e.type]) unshield();
   }
-  function shield(rect) {
+  function shield(x, y, r) {
     unshield();
-    if (!rect || rect.width === 0 || rect.height === 0) return;
-    shieldRect = { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
+    shieldBox = { x, y, r: r + 4 };
     for (const ev of SHIELD_EV) document.addEventListener(ev, onShield, { capture: true, passive: false });
     shieldT = setTimeout(unshield, 500);
   }
   function unshield() {
     clearTimeout(shieldT); shieldT = 0;
-    if (!shieldRect) return;
-    shieldRect = null;
+    if (!shieldBox) return;
+    shieldBox = null;
     for (const ev of SHIELD_EV) document.removeEventListener(ev, onShield, { capture: true });
   }
 
@@ -312,7 +314,10 @@ export function attachSuggest(input, opts = {}) {
     const below = Math.min(bottom, limB) - r.bottom - gap - margin, above = r.top - Math.max(top, limT) - gap - margin;
     const down = below >= natural || below >= above;
     const room = Math.max(down ? below : above, 56);
-    const hgt = Math.min(natural, room);
+    let hgt = Math.min(natural, room);
+    // v54: lo que tapa (la barra de Guardar) no lo pisa ni con el alto mínimo: se acorta hasta su borde, y si ahí no cabe ni una opción, se esconde
+    const wall = down ? (limB < bottom ? limB - r.bottom - gap : Infinity) : (limT > top ? r.top - gap - limT : Infinity);
+    if (hgt > wall) { if (wall < 36) { setOff(true); return; } hgt = wall; }
     list.style.maxHeight = Math.floor(hgt) + 'px';
     list.style.top = Math.round(down ? r.bottom + gap : r.top - gap - hgt) + 'px';
     list.classList.toggle('sg-up', !down);

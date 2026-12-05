@@ -132,6 +132,26 @@ export function installExcelCompat(HF) {
     _compatDone = true;
   } catch (e) { console.warn('[engine] no se pudo instalar VALUE compatible con Excel:', e); }
 }
+/**
+ * v54: al MOVER celdas a otra hoja, HyperFormula 3.4 busca cada celda de destino para actualizar los nombres definidos que usan las
+ * fórmulas movidas, y falla («Vertex for address missing in AddressMapping») con una celda vacía que ninguna fórmula usa: falla DESPUÉS
+ * de mover lo demás, sin dejar nada para guardar ni para deshacer, y lo cortado se perdía al guardar la hoja de origen. Una celda vacía no
+ * tiene nada que actualizar: solo durante esa búsqueda, una celda que no existe cuenta como vacía en vez de fallar. Si otra versión de
+ * HyperFormula no tiene lo que se cambia, no se toca nada.
+ */
+function patchMoveToOtherSheet(hf) {
+  const ops = hf && hf._crudOperations && hf._crudOperations.operations, OP = ops && Object.getPrototypeOf(ops);
+  if (!OP || typeof OP.updateNamedExpressionsForMovedCells !== 'function' || OP.__flujoMove) return;
+  const orig = OP.updateNamedExpressionsForMovedCells;
+  OP.updateNamedExpressionsForMovedCells = function (...args) {
+    const am = this.addressMapping;
+    if (!am || typeof am.getCell !== 'function') return orig.apply(this, args);
+    const own = Object.prototype.hasOwnProperty.call(am, 'getCell'), getCell = am.getCell;
+    am.getCell = function (addr, o) { return getCell.call(this, addr, o && o.throwIfCellNotExists ? Object.assign({}, o, { throwIfCellNotExists: false }) : o); };
+    try { return orig.apply(this, args); } finally { if (own) am.getCell = getCell; else delete am.getCell; }
+  };
+  OP.__flujoMove = true;
+}
 
 /* ---------- utilidades de direcciones ---------- */
 export function colLetter(c) { let s = ''; c++; while (c > 0) { const m = (c - 1) % 26; s = String.fromCharCode(65 + m) + s; c = ((c - 1 - m) / 26) | 0; } return s; }
@@ -251,6 +271,7 @@ export class Engine {
     const arrays = {};
     for (const sh of this.sheets) arrays[sh.name] = sh.lazy ? [[]] : this._sheetArray(sh);
     this.hf = HF.buildFromSheets(arrays, HF_CONFIG);
+    patchMoveToOtherSheet(this.hf);
     for (const sh of this.sheets) sh.hfId = this.hf.getSheetId(sh.name);
     for (const [name, txt] of Object.entries(meta.names || {})) {
       try { this.hf.addNamedExpression(name, '=' + txt); } catch (e) { this.nameErrors.push(name + ': ' + e.message); }
@@ -486,40 +507,42 @@ export class Engine {
     const h = r1 - r0 + 1, w = c1 - c0 + 1;
     const src = { start: { sheet: a.hfId, row: r0, col: c0 }, end: { sheet: a.hfId, row: r1, col: c1 } };
     const dst = { sheet: b.hfId, row: dr, col: dc };
-    if (!hf.isItPossibleToMoveCells(src, dst)) throw new Error('esa parte de la hoja no se puede mover');
+    if (!hf.isItPossibleToMoveCells(src, dst)) { const e = new Error('esa parte de la hoja no se puede mover'); e.untouched = true; throw e; }   // v54: nada cambió
     const deps = this._dependentsOf(a, r0, c0, r1, c1);
     const sids = new Set([a.id, b.id]); for (const d of deps) sids.add(d.sh.id);
     const styles = [], texts = [];
     for (let i = 0; i < h; i++) for (let j = 0; j < w; j++) { styles.push(a.styleAt(r0 + i, c0 + j)); texts.push(a.textCells.has(K(r0 + i, c0 + j))); }
     const inBlock = (x) => x.r0 >= r0 && x.r1 <= r1 && x.c0 >= c0 && x.c1 <= c1;
     let ch;
-    if (a === b) ch = hf.moveCells(src, dst);
-    else {
-      // A otra hoja: HyperFormula 3.4 olvida de qué hoja eran las referencias escritas sin nombre de hoja. Antes de mover se les pone el
-      // nombre de la hoja de origen: en las fórmulas movidas, a las que apuntan FUERA de lo movido (siguen apuntando allá, como en Excel);
-      // en las fórmulas de la hoja de origen, a las que apuntan DENTRO de lo movido (así el motor las lleva a su nuevo lugar).
-      const pre = sheetRef(a.name) + '!', edits = [];
-      const prefix = (r, c, want) => {                         // se calcula ANTES: dentro de batch() el motor no deja leer fórmulas
-        if (a.textCells.has(K(r, c))) return;
-        const f = hf.getCellSerialized({ sheet: a.hfId, row: r, col: c });
-        if (typeof f !== 'string' || f[0] !== '=') return;
-        const g = mapRefs(f, (x) => (!x.sheet && want(x) ? pre + x.text : undefined));
-        if (g !== f) edits.push([r, c, g]);
-      };
-      for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) prefix(r, c, (x) => !inBlock(x));
-      for (const d of deps) if (d.sh === a && !inBlock({ r0: d.r, r1: d.r, c0: d.c, c1: d.c })) prefix(d.r, d.c, inBlock);
-      ch = hf.batch(() => {
-        for (const [r, c, g] of edits) hf.setCellContents({ sheet: a.hfId, row: r, col: c }, g);
-        hf.moveCells(src, dst);
-      });
-    }
-    for (let i = 0; i < h; i++) for (let j = 0; j < w; j++) a.textCells.delete(K(r0 + i, c0 + j));
-    for (let i = 0; i < h; i++) for (let j = 0; j < w; j++) b.textCells.delete(K(dr + i, dc + j));
-    texts.forEach((t, n) => { if (t) b.textCells.add(K(dr + Math.floor(n / w), dc + (n % w))); });
-    styles.forEach((s, n) => b.setStyle(dr + Math.floor(n / w), dc + (n % w), s));
-    if (dr + h > b.rows) b.rows = dr + h; if (dc + w > b.cols) b.cols = dc + w;
-    for (const s of sids) this.dirty.add(s);
-    return { changes: this._changes(ch), sids: [...sids] };
+    try {                                                        // v54: un fallo desde aquí deja las hojas a medio mover (motor `broken`)
+      if (a === b) ch = hf.moveCells(src, dst);
+      else {
+        // A otra hoja: HyperFormula 3.4 olvida de qué hoja eran las referencias escritas sin nombre de hoja. Antes de mover se les pone el
+        // nombre de la hoja de origen: en las fórmulas movidas, a las que apuntan FUERA de lo movido (siguen apuntando allá, como en Excel);
+        // en las fórmulas de la hoja de origen, a las que apuntan DENTRO de lo movido (así el motor las lleva a su nuevo lugar).
+        const pre = sheetRef(a.name) + '!', edits = [];
+        const prefix = (r, c, want) => {                         // se calcula ANTES: dentro de batch() el motor no deja leer fórmulas
+          if (a.textCells.has(K(r, c))) return;
+          const f = hf.getCellSerialized({ sheet: a.hfId, row: r, col: c });
+          if (typeof f !== 'string' || f[0] !== '=') return;
+          const g = mapRefs(f, (x) => (!x.sheet && want(x) ? pre + x.text : undefined));
+          if (g !== f) edits.push([r, c, g]);
+        };
+        for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) prefix(r, c, (x) => !inBlock(x));
+        for (const d of deps) if (d.sh === a && !inBlock({ r0: d.r, r1: d.r, c0: d.c, c1: d.c })) prefix(d.r, d.c, inBlock);
+        ch = hf.batch(() => {
+          for (const [r, c, g] of edits) hf.setCellContents({ sheet: a.hfId, row: r, col: c }, g);
+          hf.moveCells(src, dst);
+        });
+      }
+      for (let i = 0; i < h; i++) for (let j = 0; j < w; j++) a.textCells.delete(K(r0 + i, c0 + j));
+      for (let i = 0; i < h; i++) for (let j = 0; j < w; j++) b.textCells.delete(K(dr + i, dc + j));
+      texts.forEach((t, n) => { if (t) b.textCells.add(K(dr + Math.floor(n / w), dc + (n % w))); });
+      styles.forEach((s, n) => b.setStyle(dr + Math.floor(n / w), dc + (n % w), s));
+      if (dr + h > b.rows) b.rows = dr + h; if (dc + w > b.cols) b.cols = dc + w;
+      for (const s of sids) this.dirty.add(s);
+      return { changes: this._changes(ch), sids: [...sids] };
+    } catch (e) { this.broken = true; throw e; }
   }
   /** v45: celdas con fórmulas que usan alguna celda del rango, directamente o a través de un rango (SUMA(M38:M42)), en cualquier hoja. */
   _dependentsOf(sh, r0, c0, r1, c1) {
@@ -542,20 +565,43 @@ export class Engine {
     }
     return out;
   }
-  undo() { if (!this.hf.isThereSomethingToUndo()) return null; return this._markDirty(this._retext(this._changes(this.hf.undo()))); }
-  redo() { if (!this.hf.isThereSomethingToRedo()) return null; return this._markDirty(this._retext(this._changes(this.hf.redo()))); }
+  undo() {
+    if (!this.hf.isThereSomethingToUndo()) return null;
+    // v54: las celdas que avisa cada Deshacer se guardan para su Rehacer: al rehacer un «mover» el motor no avisa las celdas que escribe
+    // (al deshacerlo sí). Es la misma pila que la de Rehacer del motor: si el motor no tiene nada que rehacer, hubo un cambio nuevo y lo
+    // guardado ya no sirve.
+    if (!this._undone || !this.hf.isThereSomethingToRedo()) this._undone = [];
+    const ch = this._changes(this._hfStep(() => this.hf.undo()));
+    this._undone.push(ch);
+    return this._markDirty(this._retext(ch));
+  }
+  redo() {
+    if (!this.hf.isThereSomethingToRedo()) return null;
+    const ch = this._changes(this._hfStep(() => this.hf.redo())), prev = this._undone && this._undone.pop();
+    return this._markDirty(this._retext(prev ? prev.concat(ch) : ch));
+  }
+  /**
+   * v54: HyperFormula falló a MITAD de un cambio (le pasa al deshacer algunos «mover» a otra hoja sobre celdas que usan fórmulas): las
+   * hojas quedan entre el antes y el después (fórmulas de saldo cambiadas, filas a medio volver). Desde ahí este motor queda `broken`:
+   * AutoSaver no guarda nada de él, y la app vuelve a lo último guardado.
+   */
+  _hfStep(fn) { try { return fn(); } catch (e) { this.broken = true; throw e; } }
+  /** v54: olvida lo que se podía deshacer y rehacer (tras un Deshacer que el motor no pudo completar, seguir deshaciendo dañaría más). */
+  clearHistory() {
+    try { this.hf.clearUndoStack(); if (this.hf.clearRedoStack) this.hf.clearRedoStack(); } catch (e) { /* nada */ }
+    this._undone = [];
+  }
   /**
    * v54: deshacer y rehacer devuelven el contenido de las celdas, pero no la marca de texto (`textCells`). Se rehace con la regla con que
    * se carga la hoja: un ="..." que, escrito, se leería como número, fecha o VERDADERO es un texto guardado así; cualquier otro contenido
-   * no lleva la marca. Antes, al deshacer, un texto como «0012345678» volvía como la fórmula ="0012345678", y una fórmula podía quedar
-   * marcada como texto. En una celda que queda vacía la marca se deja como estaba: ahí no hace nada, y al rehacer un «mover» (el motor
-   * no avisa qué celdas cambian) el texto vuelve a su lugar con su marca.
+   * no lleva la marca, y una celda que queda vacía tampoco. Antes, al deshacer, un texto como «0012345678» volvía como la fórmula
+   * ="0012345678", y una fórmula podía quedar marcada como texto.
    */
   _retext(ch) {
     for (const x of ch) {
       const sh = this.sheet(x.sid); if (!sh) continue;
       const ser = this.hf.getCellSerialized(this._addr(sh, x.r, x.c));
-      if (ser === null || ser === undefined || ser === '') continue;
+      if (ser === null || ser === undefined || ser === '') { sh.textCells.delete(K(x.r, x.c)); continue; }
       const u = typeof ser === 'string' ? unwrapText(ser) : null;
       if (u != null && looksParsable(u)) sh.textCells.add(K(x.r, x.c)); else sh.textCells.delete(K(x.r, x.c));
     }

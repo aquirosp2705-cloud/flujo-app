@@ -540,6 +540,16 @@ function polStatus(eng, opts) {
   if (a.next && a.next.daysLeft <= 60) return { level: a.next.daysLeft <= 7 ? 'late' : 'warn', text: 'Vence ' + dateText(a.next.due), detail: a.within60 > 1 ? a.within60 + ' pólizas vencen en 60 días' : 'En ' + a.next.daysLeft + ' días' };
   return { level: 'ok', text: 'Sin vencimientos próximos', detail: a.next ? 'Próximo: ' + dateText(a.next.due) : '' };
 }
+/** v55: texto del nuevo vencimiento mientras se escribe (inicio + días), el mismo cálculo que la fórmula J = I + K */
+function polDueText(v) {
+  const st = parseDateValue(v.start), t = String(v.days ?? '').trim(), n = Number(t);
+  if (st === null) return 'Elige la fecha de inicio';
+  if (t === '' || !Number.isInteger(n) || n < 1 || n > 5000) return 'Escribe los días del plazo';
+  return dateText(st + n) + ' · ' + n + ' ' + plural(n, 'día', 'días') + ' desde el ' + dateText(st);
+}
+/** v55: póliza que se abre ya elegida (desde el aviso de vencimiento); la toma el siguiente «Renovar póliza» que se abra */
+let PREF_POLICY = null;
+export function preferPolicy(row) { PREF_POLICY = Number.isInteger(row) ? row : null; }
 const poliza = makeForm({
   id: 'poliza', key: 'poliza', title: 'Renovar póliza', icon: '🏦',
   desc: 'Actualiza monto, tasa, inicio y plazo de una póliza y revisa los vencimientos.',
@@ -935,11 +945,14 @@ const UI = {
       if (!out.length) out.push('Sin vencimientos en los próximos 60 días.');
       return out;
     },
+    fieldsTitle: 'Datos de la renovación',
+    // v55: en el orden en que se piensa una renovación: plazo, vencimiento (se ve al instante), tasa y monto; el inicio al final
     fields: (S, p) => [
-      { key: 'amount', type: 'money', ops: true, unit: '$', label: 'Nuevo monto (USD)', ph: 'p. ej. 10000' },
-      { key: 'rate', type: 'money', unit: '%', label: 'Tasa anual (%)', ph: 'p. ej. 4.25', help: 'Se guarda en fracción (4.25 → 0.0425).' },
-      { key: 'start', type: 'date', label: 'Fecha de inicio', help: 'Por omisión, el vencimiento de la póliza actual.' },
-      { key: 'days', type: 'int', unit: 'días', label: 'Plazo en días', ph: '30' },
+      { key: 'days', type: 'int', unit: 'días', label: '¿Por cuántos días la renuevas?', ph: 'p. ej. 90' },
+      { key: 'due', type: 'calc', label: 'Nuevo vencimiento', calc: polDueText, help: 'Se calcula solo: fecha de inicio + días.' },
+      { key: 'rate', type: 'money', unit: '%', label: 'Tasa de renovación (% anual)', ph: 'p. ej. 4.25', help: 'Se guarda en fracción (4.25 → 0.0425).' },
+      { key: 'amount', type: 'money', ops: true, unit: '$', label: 'Monto de la renovación (USD)', ph: 'p. ej. 10000' },
+      { key: 'start', type: 'date', label: 'Fecha de inicio', help: 'Por omisión, el día en que vence la póliza actual.' },
     ],
   },
   tcpich: {
@@ -1019,7 +1032,9 @@ export function mountForm(host, ctx, formId) {
     return { destroy() { root.remove(); }, refresh() {} };
   }
   const S = { dead: false, prep: null, values: {}, touched: new Set(), showErrors: false, preview: null, last: null, saving: false, today: undefined, refreshes: 0, sig: '', timer: 0 };
-  const els = { inputs: {}, defs: {}, help: {}, err: {}, live: {}, sg: {} };
+  const els = { inputs: {}, defs: {}, help: {}, err: {}, live: {}, sg: {}, calc: {} };
+  let jump = false;
+  if (formId === 'poliza' && PREF_POLICY !== null) { S.values.row = PREF_POLICY; PREF_POLICY = null; jump = true; }
   const eng = () => ctx.engine;
   const info = formInfo(form, ctx.engine);
   const optsNow = () => { const o = { today: S.today }; if (formId === 'produb') o.mode = S.values.mode || 'tarjeta'; return o; };
@@ -1057,6 +1072,12 @@ export function mountForm(host, ctx, formId) {
     const err = els.err[f.key] = el('div', { class: 'qk-err', id: id + '-e', role: 'alert' });
     const live = els.live[f.key] = el('div', { class: 'qk-live', id: id + '-l' });
     const wrap = el('div', { class: 'field qk-field', 'data-key': f.key });
+    if (f.type === 'calc') {                              // v55: dato calculado, solo se muestra (no se escribe ni se guarda)
+      const out = els.calc[f.key] = el('output', { class: 'qk-calc', id, 'aria-live': 'polite', 'aria-describedby': id + '-h' });
+      wrap.classList.add('qk-field-calc');
+      wrap.append(el('label', { for: id, text: f.label }), out, help);
+      return wrap;
+    }
     if (f.type === 'seg') {
       const grp = el('div', { class: 'seg qk-seg', role: 'radiogroup', 'aria-label': f.label });
       for (const [val, text] of f.options) grp.append(el('button', { type: 'button', role: 'radio', 'aria-checked': S.values[f.key] === val ? 'true' : 'false', class: S.values[f.key] === val ? 'on' : '', 'data-val': val, text, onclick: () => { S.values[f.key] = val; S.touched.add(f.key); onChange(f.key, true); } }));
@@ -1165,9 +1186,9 @@ export function mountForm(host, ctx, formId) {
   function dropSuggest() { for (const h of Object.values(els.sg)) { try { h.destroy(); } catch (e) { /* */ } } els.sg = {}; }
   function renderFields() {
     dropSuggest();
-    els.inputs = {}; els.defs = {}; els.help = {}; els.err = {}; els.live = {};
+    els.inputs = {}; els.defs = {}; els.help = {}; els.err = {}; els.live = {}; els.calc = {};
     const defs = spec.fields(S, S.prep);
-    els.fields.replaceChildren(...defs.map(buildField));
+    els.fields.replaceChildren(...(spec.fieldsTitle ? [el('h3', { class: 'qk-sub', text: spec.fieldsTitle })] : []), ...defs.map(buildField));
     S.sig = JSON.stringify(defs.map((f) => [f.key, f.type, f.label, f.unit || '']));
     updateLive(); updateFieldMessages();
   }
@@ -1213,6 +1234,7 @@ export function mountForm(host, ctx, formId) {
     for (const [k, v] of Object.entries(d)) if (force || !S.touched.has(k)) setInput(k, v);
   }
   function updateLive() {
+    for (const [key, node] of Object.entries(els.calc || {})) { const f = els.defs[key]; node.textContent = f && f.calc ? f.calc(S.values) : ''; }
     for (const [key, node] of Object.entries(els.live)) {
       const f = els.defs[key], inp = els.inputs[key];
       if (!f || f.type !== 'money' || !inp) { node.textContent = ''; continue; }
@@ -1262,6 +1284,14 @@ export function mountForm(host, ctx, formId) {
     const d = S.prep.hints.defaults[row];
     setInput('amount', numStr(d.amount)); setInput('rate', String(d.rate)); setInput('start', dateInputValue(d.start)); setInput('days', String(d.days));
     renderPicker(); updateLive(); schedule();
+    showFields();
+  }
+  /** v55: elegida la póliza, los campos de la renovación quedan a la vista (en el celular quedaban debajo de la lista) */
+  function showFields() {
+    const sc = root.closest('.screen'), f = els.fields;
+    if (!sc || !f.firstElementChild) return;
+    const top = f.getBoundingClientRect().top, box = sc.getBoundingClientRect();
+    if (top > box.top + box.height * 0.55 || top < box.top) f.scrollIntoView({ block: 'start', behavior: 'smooth' });
   }
 
   /* ----- banda superior ----- */
@@ -1395,6 +1425,7 @@ export function mountForm(host, ctx, formId) {
   (async () => {
     try { if (eng() && eng().loadSheetAsync && eng().sheet(form.sid) && !eng().sheet(form.sid).loaded) await eng().loadSheetAsync(form.sid); } catch (e) { console.warn(e); }
     if (!S.dead) refresh();
+    if (jump && !S.dead && S.prep && S.prep.ok) requestAnimationFrame(() => { if (!S.dead) showFields(); });
   })();
   return {
     refresh,

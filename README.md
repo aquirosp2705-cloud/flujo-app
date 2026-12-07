@@ -175,6 +175,13 @@ la abre, prueba la conexión, la guarda en el dispositivo y baja los datos. No i
   ventana y el Excel, celular y pantalla ancha). `close-test.html` y `dashboard-test.html` montan el Resumen con
   `closeSummary: false` (no abren la ventana del resumen al cerrar).
 
+## Renovar póliza más directo (v55)
+
+- Al tocar «Renovar póliza» en el aviso de vencimiento, el formulario se abre con esa póliza ya elegida y la pantalla baja sola hasta los datos de la renovación.
+- Los campos salen en este orden: días de la nueva póliza, nuevo vencimiento (se calcula solo al escribir los días: inicio + días), tasa de renovación y monto. La fecha de inicio va al final y por omisión es el día en que vence la póliza actual.
+- Al guardar se escriben en la misma fila de la tabla de pólizas el monto, la tasa, el inicio y los días; el vencimiento y los intereses son fórmulas de la fila y se recalculan.
+- Al elegir otra póliza de la lista, los campos quedan a la vista.
+
 ## Arreglos de las sugerencias (v54)
 
 - **Doble clic o doble toque en una sugerencia:** el segundo clic ya no cae en la celda que queda debajo de la lista. Antes

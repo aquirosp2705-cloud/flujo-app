@@ -74,6 +74,9 @@
 .qk-live { font-size: 13.5px; font-weight: 650; color: var(--pri); font-variant-numeric: tabular-nums; }
 .qk-err { font-size: 13px; font-weight: 650; color: var(--neg); }
 .qk-help:empty, .qk-live:empty, .qk-err:empty { display: none; }
+/* v55: dato calculado (nuevo vencimiento de la póliza): se ve como un campo, pero no se escribe */
+.qk-calc { display: block; padding: 11px 14px; border-radius: 12px; border: 1px dashed var(--line); background: var(--soft, rgba(127,127,127,.08)); font-weight: 700; font-size: 16px; color: var(--pri); font-variant-numeric: tabular-nums; min-height: 22px; }
+.qk-fields > .qk-sub { margin: 4px 0 2px; }
 .qk-field input[aria-invalid="true"] { border-color: var(--neg); outline-color: var(--neg); }
 .qk-seg { display: flex; width: 100%; }
 .qk-seg button { flex: 1; min-height: 48px; font-size: 15px; }

@@ -345,7 +345,7 @@ function checkPolicyAlert() {
   try { list = I.duePolicies(state.engine, { today }); } catch (e) { console.warn('[pólizas]', e); return; }
   if (!list.length) return;
   const Q = state.mods.quick;
-  I.showDueAlert(ctx, list, { onRenew: Q && Q.mountForm ? () => ctx.navigate('reg/poliza') : null });
+  I.showDueAlert(ctx, list, { onRenew: Q && Q.mountForm ? () => { if (Q.preferPolicy && list[0]) Q.preferPolicy(list[0].row); ctx.navigate('reg/poliza'); } : null });
 }
 
 /* ------------------------------------------------------------------ cerrar el programa */

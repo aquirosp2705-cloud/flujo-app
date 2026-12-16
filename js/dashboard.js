@@ -58,6 +58,7 @@ const PREV_ROWS = [3, 4, 5, 6];                                              // 
 const LIVE_BLOCK = { partRows: [29, 30, 31], totalRow: 32, dateRow: 28 };    // el bloque vivo del año en curso está siempre en estas filas
 const FIRST_MONTH_COL = 18;                                                  // columna S = enero; R (17) = diciembre previo
 const STALE_AFTER = 3;                                                       // «Deshacer el último cierre» se ofrece mientras no hayan cambiado más de 3 celdas de las que escribió
+const CLOSE_STACK_KEY = '_close:pila', CLOSE_STACK_MAX = 5;                    // v56: se pueden deshacer los últimos cierres, uno tras otro
 
 /* ================================================================== lectura segura de celdas */
 const isNum = (x) => typeof x === 'number' && Number.isFinite(x);
@@ -432,6 +433,7 @@ const ICONS = {
   up: 'M5 1.5 9.3 8.5H.7z', down: 'M5 8.5.7 1.5h8.6z', flat: 'M1 5h8',
   plus: 'M12 5v14M5 12h14', search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4', sheet: 'M3 4h18v16H3zM3 10h18M3 15h18M9 4v16M15 4v16',
   lock: 'M5 4h14v16H5zM9 2v4M15 2v4M5 9h14M9 14.5l2 2 4-4.5', bars: 'M4 20V11M10 20V5M16 20v-6M21 20H3', edit: 'M4 20l4-1 11-11-3-3L5 16zM14 6l3 3', chev: 'M9 6l6 6-6 6', check: 'M5 12.5l4.5 4.5L19 7', close: 'M6 6l12 12M18 6L6 18',
+  cal: 'M4 5h16v15H4zM4 10h16M8 3v4M16 3v4M8 14h2M14 14h2M8 17h2M14 17h2',
   list: 'M11 6h10M11 12h10M11 18h10M3.5 6l1.5 1.5L8 4.5M3.5 12l1.5 1.5L8 10.5M3.5 18l1.5 1.5L8 16.5',
 };
 function icon(name, size = 16) {
@@ -1154,8 +1156,13 @@ export function mount(host, ctx, opts = {}) {
       b('', 'search', 'Buscar', () => ctx.navigate('buscar')),
       b('', 'bars', 'Ingresos y egresos', () => ctx.navigate('rubros'), { title: 'Lo que entró y salió este mes en bancos y tarjetas, por rubro' }),
       pend,
-      b(pend ? 'db-closebtn' : '', 'lock', 'Cerrar mes', onCloseMonth, { disabled: !s.ok || s.empty, title: 'Cierra el mes: guarda el archivo, fija los valores y abre el mes siguiente' }));
-    if (S.lastClose) secActions.append(el('button', { class: 'db-lastclose', type: 'button', onclick: undoLastClose }, `Deshacer el último cierre (${S.lastClose.label})`));
+      b('', 'lock', 'Cerrar mes', () => onCloseMonth('month'), { disabled: !s.ok || s.empty, title: 'Cierra el mes: guarda el archivo, fija los valores y abre el mes siguiente' }),
+      // v56: «Cerrar año» = el cierre de diciembre, que además abre el año nuevo; en otro mes explica qué falta
+      b(pend ? '' : 'db-closebtn', 'cal', 'Cerrar año', () => onCloseMonth('year'), { disabled: !s.ok || s.empty, title: 'Cierra diciembre y abre el año nuevo' }));
+    if (S.lastClose) {
+      const r = S.lastClose;
+      secActions.append(el('button', { class: 'db-lastclose', type: 'button', onclick: undoLastClose }, r.yearEnd ? `Deshacer el cierre del año (${r.label})` : `Deshacer el cierre de ${r.label}`));
+    }
   }
 
   /* ---- cerrar mes: vista previa, archivo, cierre y deshacer ---- */
@@ -1183,29 +1190,66 @@ export function mount(host, ctx, opts = {}) {
       return out;
     } catch (e) { return []; }
   }
+  /* v56: pila con los últimos cierres (no solo el último): deshecho uno, se ofrece deshacer el anterior. */
+  async function readCloseStack() {
+    const st = ctx.store;
+    if (!st || typeof st.getSetting !== 'function') return [];
+    let list = [];
+    try { list = await st.getSetting(CLOSE_STACK_KEY, null); } catch (e) { list = null; }
+    list = Array.isArray(list) ? list.filter(isUndoRecord) : [];
+    try {                                                                   // versiones anteriores guardaban un solo registro
+      const old = await st.getSetting(CLOSE_KEY, null);
+      if (isUndoRecord(old)) {
+        if (!list.some((x) => x.at === old.at && x.key === old.key)) list.push(old);
+        await st.setSetting(CLOSE_STACK_KEY, list.slice(-CLOSE_STACK_MAX));
+        if (typeof st.delSetting === 'function') await st.delSetting(CLOSE_KEY);
+      }
+    } catch (e) { /* nada */ }
+    return list.slice(-CLOSE_STACK_MAX);
+  }
   async function saveLastClose(rec) {
     if (!ctx.store || typeof ctx.store.setSetting !== 'function') return false;
-    try { await ctx.store.setSetting(CLOSE_KEY, rec); return true; } catch (e) { console.warn('[cierre] no se pudo guardar el «deshacer» para después de cerrar la app:', e); return false; }
+    try { const list = await readCloseStack(); list.push(rec); await ctx.store.setSetting(CLOSE_STACK_KEY, list.slice(-CLOSE_STACK_MAX)); return true; }
+    catch (e) { console.warn('[cierre] no se pudo guardar el «deshacer» para después de cerrar la app:', e); return false; }
   }
   async function dropLastClose() {
-    if (!ctx.store || typeof ctx.store.delSetting !== 'function') return;
-    try { await ctx.store.delSetting(CLOSE_KEY); } catch (e) { console.warn('[cierre] no se pudo borrar el «deshacer» guardado:', e); }
+    if (!ctx.store || typeof ctx.store.setSetting !== 'function') return;
+    try { const list = await readCloseStack(); list.pop(); await ctx.store.setSetting(CLOSE_STACK_KEY, list); } catch (e) { console.warn('[cierre] no se pudo borrar el «deshacer» guardado:', e); }
   }
   /** ¿El registro de deshacer todavía corresponde a la hoja? Si cambiaron muchas de las celdas que escribió el cierre (otro cierre en otro
    *  dispositivo, un respaldo restaurado…), deshacerlo pisaría trabajo más nuevo: ya no se ofrece. */
   const closeStale = (rec) => { const c = undoConflicts(eng(), rec); return c === null || c.length > STALE_AFTER; };
   async function loadLastClose() {
     if (!ctx.store || typeof ctx.store.getSetting !== 'function') return;
-    let rec = null;
-    try { rec = await ctx.store.getSetting(CLOSE_KEY, null); } catch (e) { rec = null; }
-    if (S.destroyed || !isUndoRecord(rec) || S.lastClose) return;
-    if (closeStale(rec)) { dropLastClose(); return; }
+    const list = await readCloseStack();
+    let rec = null, dropped = false;
+    while (list.length) {
+      const top = list[list.length - 1];
+      if (isUndoRecord(top) && !closeStale(top)) { rec = top; break; }
+      list.pop(); dropped = true;                                           // la hoja cambió mucho desde ese cierre: ya no se ofrece
+    }
+    if (dropped && ctx.store.setSetting) { try { await ctx.store.setSetting(CLOSE_STACK_KEY, list); } catch (e) { /* nada */ } }
+    if (S.destroyed || !rec || S.lastClose) return;
     S.lastClose = rec;
     if (D) renderActions();
   }
 
-  async function onCloseMonth() {
+  /** «Cerrar año» solo cierra diciembre (y abre el año nuevo). En otro mes explica cuánto falta. */
+  function yearCloseReady() {
+    const s = D && D.summary;
+    const cur = s && s.ok && s.month ? s.month.current : null;
+    if (!isNum(cur) || monthIdx(cur) % 12 === 11) return true;              // diciembre (o sin dato: que lo decida el plan de cierre)
+    const left = 11 - (monthIdx(cur) % 12);
+    const msg = `El cierre del año se hace al cerrar diciembre: ese cierre fija el año y abre el siguiente. La hoja está en ${s.month.currentLabel}; ${left === 1 ? 'falta 1 mes' : `faltan ${left} meses`} por cerrar antes. Usa «Cerrar mes» para cada uno.`;
+    if (typeof ctx.modal === 'function') {
+      let dlg = null;
+      dlg = ctx.modal(el('div', {}, el('p', { text: msg }), el('div', { class: 'db-cm-actions' }, el('button', { class: 'btn primary', type: 'button', text: 'Entendido', onclick: () => dlg && dlg.close() }))), { title: 'Cerrar el año' });
+    } else notify('info', msg, 9000);
+    return false;
+  }
+  async function onCloseMonth(kind = 'month') {
     if (S.closing) return;
+    if (kind === 'year' && !yearCloseReady()) return;
     S.closing = true;
     let handedOver = false;
     try {
@@ -1284,6 +1328,7 @@ export function mount(host, ctx, opts = {}) {
       const rec = Object.assign({}, res.undo, { archived });
       S.lastClose = rec;
       saveLastClose(rec);
+      if (typeof ctx.noteChange === 'function') ctx.noteChange(plan.yearEnd ? `Cierre del año (${plan.month.label}, abre ${plan.next.year})` : `Cierre de ${plan.month.label}`);
       if (!S.destroyed) {
         const mn = cap(monthName(plan.month.label));
         const extras = archived && ctx.navigate ? [{ text: 'Ver archivo', run: () => ctx.navigate('archivo/' + plan.month.key) }] : [];
@@ -1300,7 +1345,7 @@ export function mount(host, ctx, opts = {}) {
     const rec = S.lastClose;
     if (!rec) return;
     if (closeStale(rec)) {                                                  // la hoja cambió mucho desde ese cierre: no se puede deshacer sin perder trabajo más nuevo
-      S.lastClose = null; clearUndo(); await dropLastClose();
+      S.lastClose = null; clearUndo(); await dropLastClose(); await loadLastClose();
       if (D && !S.destroyed) { renderBanners(); renderActions(); }
       notify('warn', `El cierre de ${rec.label} ya no se puede deshacer: la hoja cambió mucho desde entonces. Se quitó el aviso.`, 7000);
       return;
@@ -1317,9 +1362,12 @@ export function mount(host, ctx, opts = {}) {
       res = undoClose(eng(), rec, { force: true });
     }
     if (!res.ok) { notify('error', res.error); return; }
+    if (typeof ctx.noteChange === 'function') ctx.noteChange(`Deshacer el cierre de ${rec.label}`);
     if (S.lastClose === rec) S.lastClose = null;
     clearUndo();
     await dropLastClose();
+    S.lastClose = null;
+    await loadLastClose();                                                  // v56: si hubo cierres anteriores, ahora se ofrece deshacer el previo
     if (!S.destroyed) afterWrite(); else { try { ctx.changed([SID]); } catch (e) { /* nada */ } }
     notify('ok', `Cierre de ${rec.label} deshecho`);
   }

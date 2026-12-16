@@ -11,7 +11,7 @@ import * as fmt from './format.js';   // v51: así, si el equipo aún tiene en c
 const { el, toast } = ui;
 const $ = (s, r = document) => r.querySelector(s);
 const optional = async (p) => { try { return await import(p); } catch (e) { console.warn('[módulo opcional no disponible]', p, e.message); return null; } };
-const VERSION = '54';
+const VERSION = '56';
 
 const state = { engine: null, store: null, sync: null, saver: null, archive: null, mods: {}, screenObj: null, grid: null, showHidden: false, saveStatus: 'idle', online: navigator.onLine };
 
@@ -33,6 +33,8 @@ const ctx = {
     if (!P || !P.summaryFor || !state.engine) return null;
     try { return P.summaryFor(state.engine.meta, ctx.today()); } catch (e) { console.warn('[pendientes]', e); return null; }
   },
+  /** v56: nombre del próximo paso del historial de deshacer (p. ej. «Cierre de noviembre 2026»). */
+  noteChange(label) { try { if (state.saver && state.saver.noteLabel) state.saver.noteLabel(label); } catch (e) { /* nada */ } },
   /** Los módulos llaman a esto después de escribir en el motor. */
   changed(sids = null, src = '') {
     const eng = state.engine;
@@ -122,7 +124,7 @@ async function boot() {
   applyTheme();
   setBoot('Cargando módulos…', 5);
   await claimSingleWindow();
-  const names = ['store', 'sync-github', 'settings-ui', 'pairing', 'recover', 'ledger', 'dashboard', 'quick', 'archive', 'export', 'pwa', 'invest', 'rubros', 'voice', 'pendientes'];
+  const names = ['store', 'sync-github', 'settings-ui', 'pairing', 'recover', 'ledger', 'dashboard', 'quick', 'archive', 'export', 'pwa', 'invest', 'rubros', 'voice', 'pendientes', 'history'];
   const mods = await Promise.all(names.map((n) => optional('./' + n + '.js')));
   names.forEach((n, i) => { state.mods[n] = mods[i]; });
   takePairingFromUrl(earlyConnectHash);      // el código que traía la URL al abrir (ya quitado de la barra de direcciones)
@@ -280,6 +282,11 @@ async function startWithBundle(bundle) {
       state.saver = new St.AutoSaver(state.engine, state.store, { delayMs: 500, onStatus: (s, info) => { state.saveStatus = s; updatePill(); if (s === 'saved') afterSaved(); } });
     } catch (e) { console.warn('AutoSaver no disponible', e); }
   }
+  // v56: historial de cambios (deshacer / rehacer que sobrevive a cerrar la app)
+  const Hm = state.mods.history;
+  if (Hm && Hm.History && state.saver && state.saver.setHistory) {
+    try { state.history = new Hm.History(state.store); state.saver.setHistory(state.history); } catch (e) { console.warn('[historial] no disponible', e); }
+  }
   if (S && state.store && !state.sync) { try { state.sync = new S.GithubSync(state.store, {}); } catch (e) { console.warn(e); } }
   // v30/v31: el patrimonio cuenta las inversiones sin la reserva (una sola vez; se guarda y se sube como un cambio más de CONSOL). Solo en un
   // dispositivo conectado que ACABA de bajar lo último de GitHub sin conflictos: así nunca choca con el mismo cambio hecho en otro
@@ -297,6 +304,8 @@ async function startWithBundle(bundle) {
   $('#boot').remove(); $('#app').hidden = false;
   startClock();                                                     // v50: fecha y hora arriba, en todas las pantallas
   $('#side-ver').textContent = 'Versión ' + VERSION;
+  const btnHist = $('#histBtn'); if (btnHist) { btnHist.hidden = !state.history; btnHist.addEventListener('click', openHistory); }
+  try { const m = sessionStorage.getItem('flujo:histmsg'); if (m) { sessionStorage.removeItem('flujo:histmsg'); setTimeout(() => toast(m, { type: 'ok', ms: 5000 }), 400); } } catch (e) { /* nada */ }
   const btnClose = $('#btnClose'); if (btnClose) btnClose.addEventListener('click', closeProgram);
   // llegó un enlace de conexión a un dispositivo que ya tiene datos: se abre Ajustes (donde está el bloque de pegar el código)
   if (state.pairingCode) { try { history.replaceState(null, '', location.pathname + location.search + '#/ajustes'); } catch (e) { /* */ } }
@@ -366,6 +375,58 @@ function showClosedScreen(note) {
  * Una ventana de la app instalada se cierra sola; una pestaña normal no puede cerrarla la página (lo impide el navegador): en ese caso queda
  * la pantalla «Flujo está cerrado», sin nada corriendo.
  */
+/* ------------------------------------------------------------------ v56: historial de cambios (deshacer / rehacer) */
+const whenText = (t) => { try { return new Date(t).toLocaleString('es-EC', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }); } catch (e) { return ''; } };
+const sheetNames = (sids) => sids.map((s) => { const sh = state.engine && state.engine.sheet(s); return sh ? (catalog.infoFor(sh).short || sh.name) : s; }).join(', ');
+async function openHistory() {
+  const H = state.history;
+  if (!H) { toast('El historial de cambios no está disponible en este dispositivo.', { type: 'warn' }); return; }
+  try { if (state.saver) await withTimeout(state.saver.flush(), 8000); } catch (e) { /* lo pendiente se anota en el próximo guardado */ }
+  let L;
+  try { L = await H.list(); } catch (e) { toast('No se pudo leer el historial: ' + ((e && e.message) || e), { type: 'error' }); return; }
+  let dlg = null;
+  const go = (kind, times) => { if (dlg) dlg.close(); runHistory(kind, times); };
+  const lastU = L.undo[L.undo.length - 1], lastR = L.redo[L.redo.length - 1];
+  const item = (x, btn) => el('li', { class: 'hist-item' }, el('span', { class: 'hist-t' }, el('b', { text: x.label || 'Cambios' }), el('small', { text: whenText(x.at) + ' · ' + sheetNames(x.sids) })), btn);
+  const undoList = L.undo.slice().reverse().map((x, i) => item(x, el('button', { class: 'btn small', type: 'button', text: i === 0 ? 'Deshacer' : 'Volver a antes de este', onclick: () => go('undo', i + 1) })));
+  const redoList = L.redo.slice().reverse().map((x, i) => item(x, el('button', { class: 'btn small', type: 'button', text: i === 0 ? 'Rehacer' : 'Rehacer hasta aquí', onclick: () => go('redo', i + 1) })));
+  const body = el('div', { class: 'hist' },
+    el('p', { class: 'small muted', text: 'Se guardan tus últimos 20 cambios, aunque cierres la app. «Deshacer» deja las hojas como estaban antes del cambio; «Rehacer» lo vuelve a poner. La app se recarga para mostrarlo.' }),
+    el('div', { class: 'row hist-main' },
+      el('button', { class: 'btn primary', type: 'button', disabled: !lastU, onclick: () => go('undo', 1), html: '↶ Deshacer' }),
+      el('button', { class: 'btn', type: 'button', disabled: !lastR, onclick: () => go('redo', 1), html: '↷ Rehacer' })),
+    el('h3', { class: 'hist-h', text: 'Cambios guardados' }),
+    undoList.length ? el('ul', { class: 'hist-list', role: 'list' }, ...undoList) : el('p', { class: 'small muted', text: 'Todavía no hay cambios guardados en el historial.' }),
+    redoList.length ? el('h3', { class: 'hist-h', text: 'Deshechos (se pueden rehacer)' }) : null,
+    redoList.length ? el('ul', { class: 'hist-list', role: 'list' }, ...redoList) : null);
+  dlg = ui.openModal(body, { title: 'Deshacer y rehacer' });
+}
+async function runHistory(kind, times = 1) {
+  const H = state.history;
+  if (!H || state.histBusy) return;
+  state.histBusy = true;
+  try { if (state.saver) await withTimeout(state.saver.flush(), 8000); } catch (e) { /* nada */ }
+  if (state.saver && state.saver.hasUnsaved) { state.histBusy = false; toast('Hay cambios que todavía no se guardaron. Espera un momento y vuelve a intentarlo.', { type: 'warn', ms: 6000 }); return; }
+  const eng = state.engine;
+  if (eng) eng.broken = true;                                       // desde aquí la app no guarda nada más del motor abierto (lo pisaría)
+  let done = 0, label = '';
+  try {
+    for (let i = 0; i < times; i++) {
+      let res = await H[kind]();
+      if (!res.ok && res.conflict) {
+        const ok = await ui.confirmDialog('«' + sheetNames(res.sids) + '» cambió después de ese paso (quizá en otro dispositivo o con un respaldo). Si sigues, esos cambios más nuevos también se ' + (kind === 'undo' ? 'deshacen' : 'reemplazan') + '.', { ok: kind === 'undo' ? 'Deshacer de todos modos' : 'Rehacer de todos modos', title: 'Hay cambios más nuevos', danger: true });
+        if (!ok) break;
+        res = await H[kind]({ force: true });
+      }
+      if (!res.ok) { if (!res.empty) toast(res.error || 'No se pudo.', { type: 'error', ms: 6000 }); break; }
+      done++; label = res.label;
+    }
+  } catch (e) { toast('No se pudo ' + (kind === 'undo' ? 'deshacer' : 'rehacer') + ': ' + ((e && e.message) || e), { type: 'error', ms: 8000 }); }
+  if (!done) { if (eng) eng.broken = false; state.histBusy = false; return; }
+  try { sessionStorage.setItem('flujo:histmsg', (kind === 'undo' ? 'Deshecho' : 'Rehecho') + (done > 1 ? ' (' + done + ' pasos)' : '') + ': ' + (label || 'cambios') + '.'); } catch (e) { /* nada */ }
+  location.reload();
+}
+
 async function closeProgram() {
   if (state.closing || state.closed) return;
   state.closing = true;

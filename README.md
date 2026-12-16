@@ -175,6 +175,13 @@ la abre, prueba la conexión, la guarda en el dispositivo y baja los datos. No i
   ventana y el Excel, celular y pantalla ancha). `close-test.html` y `dashboard-test.html` montan el Resumen con
   `closeSummary: false` (no abren la ventana del resumen al cerrar).
 
+## Deshacer y rehacer varios pasos · Cerrar mes y Cerrar año (v56)
+
+- Nuevo botón con un reloj en la barra de arriba: «Deshacer y rehacer». Guarda los últimos 20 cambios (cada guardado es un paso), aunque se cierre la app. Se puede deshacer uno o varios pasos y volver a rehacerlos. Al deshacer, la app se recarga para mostrar las hojas como estaban.
+- Si una hoja cambió después de ese paso (otro dispositivo o un respaldo), avisa antes de pisarla.
+- En el Resumen hay dos botones: «Cerrar mes» y «Cerrar año». «Cerrar año» es el cierre de diciembre (fija el año y abre el siguiente); en otro mes explica cuántos meses faltan.
+- Se pueden deshacer los últimos 5 cierres, uno tras otro: deshecho uno, se ofrece deshacer el anterior.
+
 ## Renovar póliza más directo (v55)
 
 - Al tocar «Renovar póliza» en el aviso de vencimiento, el formulario se abre con esa póliza ya elegida y la pantalla baja sola hasta los datos de la renovación.

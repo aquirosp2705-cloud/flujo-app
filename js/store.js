@@ -565,6 +565,14 @@ export class AutoSaver extends EventTarget {
 
   /** Cambia el engine (p. ej. tras reconstruirlo al descargar datos de GitHub). */
   setEngine(engine) { this.engine = engine; if (this._hasWork()) this._schedule(); }
+  /** v56: historial de deshacer/rehacer (js/history.js). Cada guardado normal anota un paso. */
+  setHistory(h) { this.history = h || null; }
+  /** v56: nombre del próximo paso del historial (p. ej. «Cierre de noviembre 2026»); si no se da, «Cambios en <hojas>». */
+  noteLabel(text) { if (!text) return; this._label = this._label && this._label !== text ? this._label + ' · ' + text : text; }
+  _defaultLabel(sids) {
+    const names = sids.map((s) => { try { const sh = this.engine && this.engine.sheet ? this.engine.sheet(s) : null; return (sh && sh.name) || s; } catch (e) { return s; } });
+    return 'Cambios en ' + names.join(', ');
+  }
 
   /** ¿Hay cambios en memoria sin guardar o un guardado en curso? */
   get hasUnsaved() { return this._hasWork() || !!this._saving; }
@@ -664,6 +672,11 @@ export class AutoSaver extends EventTarget {
     let meta = null;
     if (wantMeta) meta = eng.meta;
     this._writes++;
+    // v56: cómo estaban esas hojas en lo guardado, para poder deshacer este paso (no en la ruta de emergencia: no hay tiempo)
+    let before = null;
+    if (this.history && !urgent && saved.length) {
+      try { before = {}; for (const s of saved) before[s] = await this.store.getSheet(s); } catch (e) { before = null; }
+    }
     try {
       if (saved.length || meta) {
         const pend = saved.slice();
@@ -692,6 +705,10 @@ export class AutoSaver extends EventTarget {
     }
     this._failures = 0; this.lastError = null;
     clearTimeout(this._retryTimer); this._retryTimer = null;
+    if (before && this.history) {
+      const label = this._label || this._defaultLabel(saved); this._label = '';
+      try { await this.history.record({ before, after: sheets, label }); } catch (e) { console.warn('[historial] no se pudo anotar el paso:', e); }
+    }
     const info = { sids: saved, meta: !!meta, at: new Date(), ms: Date.now() - t0 };
     this.lastSaved = info;
     if (this._hasWork()) this._schedule();                      // hubo ediciones durante la escritura

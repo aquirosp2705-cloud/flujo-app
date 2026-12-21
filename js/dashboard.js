@@ -434,6 +434,7 @@ const ICONS = {
   plus: 'M12 5v14M5 12h14', search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4', sheet: 'M3 4h18v16H3zM3 10h18M3 15h18M9 4v16M15 4v16',
   lock: 'M5 4h14v16H5zM9 2v4M15 2v4M5 9h14M9 14.5l2 2 4-4.5', bars: 'M4 20V11M10 20V5M16 20v-6M21 20H3', edit: 'M4 20l4-1 11-11-3-3L5 16zM14 6l3 3', chev: 'M9 6l6 6-6 6', check: 'M5 12.5l4.5 4.5L19 7', close: 'M6 6l12 12M18 6L6 18',
   cal: 'M4 5h16v15H4zM4 10h16M8 3v4M16 3v4M8 14h2M14 14h2M8 17h2M14 17h2',
+  back: 'M4 5h16v15H4zM4 10h16M8 3v4M16 3v4M14 13l-3 2.5 3 2.5',
   list: 'M11 6h10M11 12h10M11 18h10M3.5 6l1.5 1.5L8 4.5M3.5 12l1.5 1.5L8 10.5M3.5 18l1.5 1.5L8 16.5',
 };
 function icon(name, size = 16) {
@@ -1153,12 +1154,14 @@ export function mount(host, ctx, opts = {}) {
     secActions.append(
       b('primary', 'plus', 'Movimiento', () => ctx.navigate('mov?nuevo=1'), { 'aria-label': 'Agregar movimiento' }),
       b('', 'sheet', 'Ver hoja ' + (s.ok ? s.sheetName : 'CONSOL'), () => ctx.openSheet(SID)),
+      // v57: el mes anterior completo (todas las hojas, tal como quedaron al cerrarlo), desde el archivo mensual
+      b('', 'back', 'Mes anterior', openPrevMonth, { title: 'Ver completo el mes anterior: todas las hojas como quedaron al cerrarlo' }),
       b('', 'search', 'Buscar', () => ctx.navigate('buscar')),
       b('', 'bars', 'Ingresos y egresos', () => ctx.navigate('rubros'), { title: 'Lo que entró y salió este mes en bancos y tarjetas, por rubro' }),
       pend,
       b('', 'lock', 'Cerrar mes', () => onCloseMonth('month'), { disabled: !s.ok || s.empty, title: 'Cierra el mes: guarda el archivo, fija los valores y abre el mes siguiente' }),
       // v56: «Cerrar año» = el cierre de diciembre, que además abre el año nuevo; en otro mes explica qué falta
-      b(pend ? '' : 'db-closebtn', 'cal', 'Cerrar año', () => onCloseMonth('year'), { disabled: !s.ok || s.empty, title: 'Cierra diciembre y abre el año nuevo' }));
+      b(pend ? 'db-closebtn' : '', 'cal', 'Cerrar año', () => onCloseMonth('year'), { disabled: !s.ok || s.empty, title: 'Cierra diciembre y abre el año nuevo' }));
     if (S.lastClose) {
       const r = S.lastClose;
       secActions.append(el('button', { class: 'db-lastclose', type: 'button', onclick: undoLastClose }, r.yearEnd ? `Deshacer el cierre del año (${r.label})` : `Deshacer el cierre de ${r.label}`));
@@ -1234,6 +1237,30 @@ export function mount(host, ctx, opts = {}) {
     if (D) renderActions();
   }
 
+  /** v57: abre en el archivo mensual la copia completa del mes anterior al de la hoja (el último cerrado). */
+  async function openPrevMonth() {
+    const A = ctx.archive, s = D && D.summary;
+    if (!A || typeof A.list !== 'function') { notify('warn', 'El archivo mensual no está disponible en esta versión.'); return; }
+    const cur = s && s.ok && s.month ? s.month.current : null;
+    let key = null, label = 'el mes anterior';
+    if (isNum(cur)) { const i = monthIdx(cur) - 1, y = Math.floor(i / 12), m = i % 12; key = y + '-' + String(m + 1).padStart(2, '0'); label = cap(MONTHS_LONG[m]) + ' ' + y; }
+    let items = [];
+    try {
+      items = await (typeof ctx.busy === 'function' ? ctx.busy('Buscando el mes anterior…', () => A.list({ remote: true })) : A.list({ remote: true }));
+    } catch (e) { items = []; }
+    if (S.destroyed) return;
+    if (key && items.some((x) => x.key === key)) { ctx.navigate('archivo/' + key); return; }
+    const others = items.filter((x) => !x.conflict).slice(0, 3);
+    const msg = `No hay una copia completa de ${label}. La copia de cada mes se guarda sola al tocar «Cerrar mes»${others.length ? '; estos meses sí la tienen:' : '.'}`;
+    if (typeof ctx.modal !== 'function') { notify('info', msg, 8000); if (others.length) ctx.navigate('archivo'); return; }
+    let dlg = null;
+    const go = (route) => { if (dlg) dlg.close(); ctx.navigate(route); };
+    dlg = ctx.modal(el('div', {}, el('p', { text: msg }),
+      el('div', { class: 'db-cm-actions db-prev-list' },
+        ...others.map((x) => el('button', { class: 'btn', type: 'button', text: x.label, onclick: () => go('archivo/' + x.key) })),
+        el('button', { class: 'btn primary', type: 'button', text: others.length ? 'Ver todos los meses' : 'Entendido', onclick: () => (others.length ? go('archivo') : dlg && dlg.close()) }))),
+    { title: 'Mes anterior' });
+  }
   /** «Cerrar año» solo cierra diciembre (y abre el año nuevo). En otro mes explica cuánto falta. */
   function yearCloseReady() {
     const s = D && D.summary;

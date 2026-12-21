@@ -175,6 +175,11 @@ la abre, prueba la conexión, la guarda en el dispositivo y baja los datos. No i
   ventana y el Excel, celular y pantalla ancha). `close-test.html` y `dashboard-test.html` montan el Resumen con
   `closeSummary: false` (no abren la ventana del resumen al cerrar).
 
+## Ver el mes anterior completo (v57)
+
+- Nuevo botón «Mes anterior» en el Resumen: abre la copia completa del mes anterior (todas las hojas, tal como quedaron al cerrarlo), en modo solo lectura y con la opción de descargarla en Excel.
+- Si ese mes no tiene copia (se guarda sola al tocar «Cerrar mes»), lo explica y ofrece los meses que sí la tienen.
+
 ## Deshacer y rehacer varios pasos · Cerrar mes y Cerrar año (v56)
 
 - Nuevo botón con un reloj en la barra de arriba: «Deshacer y rehacer». Guarda los últimos 20 cambios (cada guardado es un paso), aunque se cierre la app. Se puede deshacer uno o varios pasos y volver a rehacerlos. Al deshacer, la app se recarga para mostrar las hojas como estaban.

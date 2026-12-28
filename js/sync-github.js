@@ -2,7 +2,7 @@
  *
  * Diseño del repositorio de datos:   meta.json  +  sheets/sNN.json   (rama main, carpeta raíz)
  * Estado en el Store (kv):  github {owner,repo,branch,token} · pendingPush [ids] · remoteShas {id: sha git} · rev {id: n}
- *                           lastSync · syncConflicts · syncLastError          (ver KV en store.js)
+ *                           lastSync · syncConflicts · syncLastError · syncSent        (ver KV en store.js)
  * "id" = id de hoja ("s14") o 'meta' para meta.json.
  *
  * Archivo mensual (js/archive.js):  archivo/AAAA-MM.json.gz  (o .json si el navegador no pudo comprimir), en la misma rama.
@@ -24,6 +24,7 @@ import { KV } from './store.js';
 export const API_VERSION = '2022-11-28';
 export const DEFAULT_API_BASE = 'https://api.github.com';
 const META_ID = 'meta';
+const SENT_MAX = 12;      // cuántas versiones propias recientes se recuerdan por hoja
 const secrets = new WeakMap();   // instancia → {token}
 
 /* ================================================================ bytes / UTF-8 / base64 / sha */
@@ -267,7 +268,7 @@ export class GithubSync {
       const same = (a, b) => String(a || '').toLowerCase() === String(b || '').toLowerCase();     // GitHub no distingue mayúsculas
       const changed = !!prev && !(same(prev.owner, owner) && same(prev.repo, repo) && (prev.branch || 'main') === branch);
       const ops = [t.put('kv', KV.GITHUB, { owner, repo, branch, token })];
-      if (changed) ops.push(t.put('kv', KV.REMOTE_SHAS, {}), t.del('kv', KV.CONFLICTS), t.del('kv', KV.LAST_SYNC), t.del('kv', KV.LAST_ERROR));
+      if (changed) ops.push(t.put('kv', KV.REMOTE_SHAS, {}), t.del('kv', KV.CONFLICTS), t.del('kv', KV.SENT), t.del('kv', KV.LAST_SYNC), t.del('kv', KV.LAST_ERROR));
       await Promise.all(ops);
       return changed;
     }, { durability: 'strict', action: 'guardar la configuración' });
@@ -568,10 +569,10 @@ export class GithubSync {
   async _loadState() {
     await this.store.foldPending();       // integra un posible guardado de emergencia (pagehide) de la sesión anterior
     return this.store.tx(['kv'], 'readonly', async (t) => {
-      const [remoteShas, pending, revs, conflicts, lastSync, lastError] = await Promise.all([
-        t.get('kv', KV.REMOTE_SHAS), t.get('kv', KV.PENDING), t.get('kv', KV.REV), t.get('kv', KV.CONFLICTS), t.get('kv', KV.LAST_SYNC), t.get('kv', KV.LAST_ERROR)
+      const [remoteShas, pending, revs, conflicts, lastSync, lastError, sent] = await Promise.all([
+        t.get('kv', KV.REMOTE_SHAS), t.get('kv', KV.PENDING), t.get('kv', KV.REV), t.get('kv', KV.CONFLICTS), t.get('kv', KV.LAST_SYNC), t.get('kv', KV.LAST_ERROR), t.get('kv', KV.SENT)
       ]);
-      return { remoteShas: remoteShas || {}, pending: new Set(pending || []), revs: revs || {}, conflicts: conflicts || {}, lastSync: lastSync || null, lastError: lastError || null };
+      return { remoteShas: remoteShas || {}, pending: new Set(pending || []), revs: revs || {}, conflicts: conflicts || {}, lastSync: lastSync || null, lastError: lastError || null, sent: sent || {} };
     });
   }
 
@@ -613,6 +614,27 @@ export class GithubSync {
       delete conf[id];
       await Promise.all([t.put('kv', KV.REMOTE_SHAS, shas), t.put('kv', KV.CONFLICTS, conf)]);
     });
+  }
+
+  /* Versiones propias: antes de cada subida se anota la huella (sha) de lo que ESTE dispositivo envía. Si luego GitHub muestra
+   * una de esas huellas distinta de la base (la app se cerró justo después de subir y no alcanzó a anotar la base, o GitHub
+   * respondió con un árbol de hace unos segundos), esa versión es nuestra y lo local es posterior: no es un conflicto.
+   * La lista se borra cuando se adopta una versión de otro dispositivo, así lo local siempre desciende de lo anotado. */
+  async _noteSent(id, sha) {
+    if (!id || !sha) return;
+    await this.store.tx(['kv'], 'readwrite', async (t) => {
+      const all = { ...((await t.get('kv', KV.SENT)) || {}) };
+      const list = (all[id] || []).filter((x) => x !== sha);
+      list.push(sha);
+      all[id] = list.slice(-SENT_MAX);
+      await t.put('kv', KV.SENT, all);
+    }, { durability: 'strict' });
+  }
+
+  async _isOwnSha(id, sha) {
+    if (!id || !sha) return false;
+    const all = (await this.store.tx(['kv'], 'readonly', (t) => t.get('kv', KV.SENT))) || {};
+    return (all[id] || []).includes(sha);
   }
 
   async _addConflict(id, remoteSha) {
@@ -785,7 +807,7 @@ export class GithubSync {
     }
 
     const have = await this.store.tx(['meta', 'sheets'], 'readonly', async (t) => ({ meta: (await t.get('meta', 'meta')) !== undefined, sheets: new Set(await t.keys('sheets')) }));
-    const plan = { download: [], adopt: [], conflict: [], unchanged: 0 };
+    const plan = { download: [], adopt: [], conflict: [], rebase: [], unchanged: 0 };
     for (const [id, f] of tree.files) {
       const base = st.remoteShas[id];
       const haveLocal = id === META_ID ? have.meta : have.sheets.has(id);
@@ -795,6 +817,7 @@ export class GithubSync {
         const mine = await this._localSha(id);
         if (mine === f.sha) { plan.adopt.push({ id, sha: f.sha }); continue; }                    // misma versión en ambos lados
         if (mine === base) { plan.download.push({ id, sha: f.sha, size: f.size, hadLocal: true }); continue; } // "pendiente" pero sin cambios reales
+        if ((st.sent[id] || []).includes(f.sha)) { plan.rebase.push({ id, sha: f.sha }); continue; }       // versión nuestra anterior: lo local es posterior → se sube
         plan.conflict.push({ id, remoteSha: f.sha });
         continue;
       }
@@ -817,11 +840,12 @@ export class GithubSync {
     if (signal && signal.aborted) throw this._err('ABORTED', 'Operación cancelada.');       // cancelado antes de confirmar: no se escribe nada
     prog({ phase: 'commit', done: total, total, message: 'Guardando en este dispositivo…' });
     const out = await this.store.tx(['meta', 'sheets', 'kv'], 'readwrite', async (t) => {
-      const [shas0, pend0, revs0, conf0] = await Promise.all([t.get('kv', KV.REMOTE_SHAS), t.get('kv', KV.PENDING), t.get('kv', KV.REV), t.get('kv', KV.CONFLICTS)]);
+      const [shas0, pend0, revs0, conf0, sent0] = await Promise.all([t.get('kv', KV.REMOTE_SHAS), t.get('kv', KV.PENDING), t.get('kv', KV.REV), t.get('kv', KV.CONFLICTS), t.get('kv', KV.SENT)]);
       const shas = { ...(shas0 || {}) };
       const revs = { ...(revs0 || {}) };
       const pend = new Set(pend0 || []);
       const conf = { ...(conf0 || {}) };
+      const sent = { ...(sent0 || {}) };
       const written = [];
       const late = [];
       const puts = [];
@@ -833,8 +857,10 @@ export class GithubSync {
         shas[d.id] = d.sha;
         pend.delete(d.id);
         delete conf[d.id];
+        delete sent[d.id];                                   // ahora lo local es la versión de GitHub (quizá de otro dispositivo)
         written.push(d.id);
       }
+      for (const r of plan.rebase) { shas[r.id] = r.sha; delete conf[r.id]; }   // sigue pendiente: la próxima subida reemplaza nuestra versión anterior
       const adopted = [];
       for (const a of plan.adopt) {
         shas[a.id] = a.sha;
@@ -843,7 +869,7 @@ export class GithubSync {
       }
       for (const c of [...plan.conflict, ...late]) conf[c.id] = { id: c.id, remoteSha: c.remoteSha, detectedAt: (conf[c.id] && conf[c.id].detectedAt) || now };
       for (const id of Object.keys(conf)) if (!pend.has(id)) delete conf[id];       // un conflicto solo tiene sentido para una hoja pendiente
-      puts.push(t.put('kv', KV.REMOTE_SHAS, shas), t.put('kv', KV.REV, revs), t.put('kv', KV.PENDING, [...pend]), t.put('kv', KV.CONFLICTS, conf));
+      puts.push(t.put('kv', KV.REMOTE_SHAS, shas), t.put('kv', KV.REV, revs), t.put('kv', KV.PENDING, [...pend]), t.put('kv', KV.CONFLICTS, conf), t.put('kv', KV.SENT, sent));
       await Promise.all(puts);
       return { written, adopted, conf };
     }, { durability: 'strict', action: 'guardar lo descargado' });
@@ -869,7 +895,7 @@ export class GithubSync {
    *   path?:string, lookup?:(tree:object)=>({sha:string}|undefined)}} o
    *   path/lookup: para archivos que no son hojas (archivo mensual): la ruta explícita y cómo encontrar su entrada en el árbol recién leído.
    */
-  async _putFile(id, enc, { sha, empty, message, info, signal, path: pathOverride, lookup }) {
+  async _putFile(id, enc, { sha, empty, message, info, signal, path: pathOverride, lookup, isOwn }) {
     const path = pathOverride || pathFromId(id);
     const b64 = bytesToBase64(enc.bytes);
     let sent = sha || null;
@@ -896,6 +922,7 @@ export class GithubSync {
         if (cur && cur.sha === enc.sha) return { sha: cur.sha, commit: null, created: false, adopted: true };   // ya está igual en GitHub
         if (!cur) { sent = null; continue; }                                                                    // el archivo desapareció: crear
         if (cur.sha === sent) { await this._sleep(this._backoff(attempt + 1), signal); continue; }              // carrera pasajera: reintentar
+        if (isOwn && await isOwn(cur.sha)) { sent = cur.sha; continue; }                                         // lo que hay es una versión nuestra anterior: se reemplaza
         throw this._err('CONFLICT', '«' + path + '» cambió en GitHub desde la última sincronización.', { status: e.status, remoteSha: cur.sha });
       }
     }
@@ -935,10 +962,11 @@ export class GithubSync {
         const remote = tree.files.get(id);
         const base = st.remoteShas[id];
         if (remote && remote.sha === enc.sha) { await this._markPushed(id, enc.sha, local.rev); result.unchanged.push(id); continue; }   // ya idéntico
-        if (remote && remote.sha !== base) { await this._addConflict(id, remote.sha); result.conflicts.push(id); continue; }              // cambió en GitHub y aquí
+        if (remote && remote.sha !== base && !(await this._isOwnSha(id, remote.sha))) { await this._addConflict(id, remote.sha); result.conflicts.push(id); continue; }   // cambió en GitHub (otro dispositivo) y aquí
         let out;
         try {
-          out = await this._putFile(id, enc, { sha: remote ? remote.sha : undefined, empty, message: 'Flujo: ' + name + ' · ' + iso, info, signal });
+          await this._noteSent(id, enc.sha);              // antes de subir: si la app se cierra a mitad, al volver reconoce esta versión como suya
+          out = await this._putFile(id, enc, { sha: remote ? remote.sha : undefined, empty, message: 'Flujo: ' + name + ' · ' + iso, info, signal, isOwn: (x) => this._isOwnSha(id, x) });
         } catch (e) {
           if (e instanceof GithubError && e.code === 'CONFLICT') { await this._addConflict(id, e.remoteSha); result.conflicts.push(id); continue; }
           throw e;
@@ -1028,14 +1056,15 @@ export class GithubSync {
       const text = await this._getBlobText(sid, remote.sha, { signal });
       const obj = this._parseRemote(sid, text);
       await this.store.tx(['meta', 'sheets', 'kv'], 'readwrite', async (t) => {
-        const [shas0, pend0, revs0, conf0] = await Promise.all([t.get('kv', KV.REMOTE_SHAS), t.get('kv', KV.PENDING), t.get('kv', KV.REV), t.get('kv', KV.CONFLICTS)]);
+        const [shas0, pend0, revs0, conf0, sent0] = await Promise.all([t.get('kv', KV.REMOTE_SHAS), t.get('kv', KV.PENDING), t.get('kv', KV.REV), t.get('kv', KV.CONFLICTS), t.get('kv', KV.SENT)]);
+        const sent = { ...(sent0 || {}) }; delete sent[sid];
         const shas = { ...(shas0 || {}), [sid]: remote.sha };
         const revs = { ...(revs0 || {}), [sid]: (((revs0 || {})[sid]) || 0) + 1 };
         const pend = new Set(pend0 || []); pend.delete(sid);
         const conf = { ...(conf0 || {}) }; delete conf[sid];
         await Promise.all([
           sid === META_ID ? t.put('meta', 'meta', obj) : t.put('sheets', sid, obj),
-          t.put('kv', KV.REMOTE_SHAS, shas), t.put('kv', KV.REV, revs), t.put('kv', KV.PENDING, [...pend]), t.put('kv', KV.CONFLICTS, conf)
+          t.put('kv', KV.REMOTE_SHAS, shas), t.put('kv', KV.REV, revs), t.put('kv', KV.PENDING, [...pend]), t.put('kv', KV.CONFLICTS, conf), t.put('kv', KV.SENT, sent)
         ]);
       }, { durability: 'strict', action: 'guardar lo descargado' });
       return { ok: true, kind: 'resolve', summary: { choice }, sid, choice, replaced: true, pushed: null };

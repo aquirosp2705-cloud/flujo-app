@@ -36,6 +36,7 @@ export const KV = Object.freeze({
   PENDING_URGENT: 'pendingUrgent', // ids guardados en emergencia (pagehide); foldPending() los integra en pendingPush
   LAST_SYNC: 'lastSync',      // {at, kind, …}
   CONFLICTS: 'syncConflicts', // {id: {id, remoteSha, detectedAt}}
+  SENT: 'syncSent',           // {id: [sha…]} versiones que ESTE dispositivo envió a GitHub (para no confundirlas con cambios de otro)
   LAST_ERROR: 'syncLastError' // {code, message, at}
 });
 const RESERVED_KEYS = new Set(Object.values(KV));
@@ -500,7 +501,7 @@ export class Store {
     await this.tx(['meta', 'sheets', 'kv'], 'readwrite', async (t) => {
       const ops = [t.clear('meta'), t.clear('sheets')];
       if (!keepSettings) ops.push(t.clear('kv'));
-      else ops.push(t.put('kv', KV.PENDING, []), t.put('kv', KV.REMOTE_SHAS, {}), t.del('kv', KV.CONFLICTS), t.del('kv', KV.PENDING_URGENT));
+      else ops.push(t.put('kv', KV.PENDING, []), t.put('kv', KV.REMOTE_SHAS, {}), t.del('kv', KV.CONFLICTS), t.del('kv', KV.SENT), t.del('kv', KV.PENDING_URGENT));
       await Promise.all(ops);
     }, { action: 'borrar los datos' });
   }

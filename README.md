@@ -175,6 +175,12 @@ la abre, prueba la conexión, la guarda en el dispositivo y baja los datos. No i
   ventana y el Excel, celular y pantalla ancha). `close-test.html` y `dashboard-test.html` montan el Resumen con
   `closeSummary: false` (no abren la ventana del resumen al cerrar).
 
+## Sin conflictos falsos al sincronizar (v58)
+
+Si la app se cerraba (o el celular la pasaba a segundo plano) justo después de subir un cambio a GitHub, al volver a abrirla podía mostrar «Hay 1 hoja(s) en conflicto» aunque nadie más hubiera tocado esa hoja. Lo mismo pasaba si GitHub respondía con una lista de archivos de hace unos segundos.
+
+Ahora cada dispositivo recuerda las últimas versiones que él mismo subió de cada hoja. Si lo que hay en GitHub es una de esas versiones, ya no es un conflicto: lo de este dispositivo es más reciente y se sube normalmente. Los conflictos de verdad (cambios hechos en otro dispositivo) se siguen detectando igual y nunca se pisa nada sin que elijas.
+
 ## Ver el mes anterior completo (v57)
 
 - Nuevo botón «Mes anterior» en el Resumen: abre la copia completa del mes anterior (todas las hojas, tal como quedaron al cerrarlo), en modo solo lectura y con la opción de descargarla en Excel.
